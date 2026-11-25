@@ -1,0 +1,123 @@
+# =============================================================================
+# Kafka 4.3.2（KRaft，无 ZooKeeper）—— 由 Strimzi 1.3.1 Cluster Operator 管理
+#   Strimzi 文档（1.3.1）：      https://strimzi.io/docs/operators/latest/deploying
+#   Kafka / KafkaNodePool CRD： https://strimzi.io/docs/operators/latest/configuring
+#   KRaft：                      https://kafka.apache.org/documentation/#kraft
+#
+# 版本说明：compose 使用 apache/kafka:4.4.0；Strimzi 1.3.1（2026-11-04，核实时最新）支持的最高 Kafka 版本为 4.3.2
+#   （见 Operator Deployment 的 STRIMZI_KAFKA_IMAGES），因此 K8S 中为 4.3.2。franz-go 客户端按 ApiVersions 协商，
+#   两个版本对本项目（幂等生产者 + 消费组）行为一致。
+#
+# 为什么放在独立命名空间 kafka 且不注入 Istio sidecar：
+#   - Strimzi 自身用 TLS 做 broker/controller 内部通信，再叠加 sidecar 会带来启动顺序与端口拦截问题；
+#   - simple 命名空间里的客户端（order / analytics）经自己的 sidecar 出站，目标端点没有 sidecar 时 Istio 自动用明文
+#     （auto mTLS：https://istio.io/latest/docs/ops/configuration/traffic-management/tls-configuration/#auto-mtls ）。
+#   生产上若要求链路加密，应使用 Strimzi 的 tls 监听器 + KafkaUser（mTLS / SCRAM）。
+# =============================================================================
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  labels:
+    strimzi.io/cluster: simple-kafka
+spec:
+  # 单节点：broker 与 controller 合一（仅开发）。生产：3 个 controller + ≥3 个 broker 两个节点池
+  replicas: 1
+  roles: [controller, broker]
+  storage:
+    type: jbod
+    volumes:
+      # kind 默认 StorageClass standard（rancher local-path）动态供给 PVC
+      - id: 0
+        type: persistent-claim
+        size: 5Gi
+        deleteClaim: false
+        kraftMetadata: shared        # KRaft 元数据日志与数据共用此卷
+  resources:
+    requests: { cpu: 200m, memory: 768Mi }
+    limits: { memory: 1536Mi }
+  jvmOptions:
+    -Xms: 384m
+    -Xmx: 768m
+  template:
+    pod:
+      metadata:
+        annotations:
+          # Prometheus（prometheus-community chart 的 kubernetes-pods 任务）按注解抓取 Strimzi Metrics Reporter
+          prometheus.io/scrape: "true"
+          prometheus.io/port: "9404"
+          prometheus.io/path: /metrics
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: simple-kafka
+spec:
+  kafka:
+    version: 4.3.2
+    metadataVersion: 4.3-IV0
+    listeners:
+      # 明文内部监听器：simple-kafka-kafka-bootstrap.kafka:9092（Service 端口名 tcp-clients，Istio 按 TCP 处理）
+      - name: plain
+        port: 9092
+        type: internal
+        tls: false
+    config:
+      auto.create.topics.enable: false          # 与 compose 一致：主题只由 KafkaTopic 显式创建
+      offsets.topic.replication.factor: 1       # 单节点：内部主题只能 1 副本（生产 ≥3）
+      transaction.state.log.replication.factor: 1
+      transaction.state.log.min.isr: 1
+      share.coordinator.state.topic.replication.factor: 1
+      share.coordinator.state.topic.min.isr: 1
+      default.replication.factor: 1
+      min.insync.replicas: 1
+      group.initial.rebalance.delay.ms: 0
+    # Strimzi Metrics Reporter：Kafka 指标直接以 Prometheus 格式暴露在 :9404/metrics（无需 JMX Exporter 配置）
+    #   https://strimzi.io/docs/operators/latest/deploying#con-metrics-kafka-options-str
+    metricsConfig:
+      type: strimziMetricsReporter
+      values:
+        allowList:
+          - "kafka_server_brokertopicmetrics_.*"
+          - "kafka_server_replicamanager_.*"
+          - "kafka_controller_kafkacontroller_.*"
+          - "kafka_log_log_size"
+          - "kafka_network_requestmetrics_requests_total"
+  # Topic Operator：把 KafkaTopic 资源同步成 Kafka 主题（User Operator 本项目不用）
+  entityOperator:
+    topicOperator:
+      resources:
+        requests: { cpu: 50m, memory: 256Mi }
+    template:
+      pod:
+        metadata:
+          annotations: { sidecar.istio.io/inject: "false" }
+  # Kafka Exporter：消费组 lag / 主题 offset 指标（kafka_consumergroup_lag 等），:9404/metrics
+  #   https://strimzi.io/docs/operators/latest/deploying#con-metrics-kafka-exporter-lag-str
+  kafkaExporter:
+    topicRegex: "simple\\..*"
+    groupRegex: ".*"
+    resources:
+      requests: { cpu: 20m, memory: 64Mi }
+    template:
+      pod:
+        metadata:
+          annotations:
+            prometheus.io/scrape: "true"
+            prometheus.io/port: "9404"
+            prometheus.io/path: /metrics
+---
+# 订单事件主题：与 compose 的 kafka-init 相同（6 分区，key = 订单 id 保证分区内有序；保留 7 天）
+#   https://strimzi.io/docs/operators/latest/deploying#ref-operator-topic-str
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: simple.order-events
+  labels:
+    strimzi.io/cluster: simple-kafka
+spec:
+  partitions: 6
+  replicas: 1
+  config:
+    retention.ms: 604800000
+    min.insync.replicas: 1

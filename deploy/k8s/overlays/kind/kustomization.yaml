@@ -1,4 +1,5 @@
 # kind 本地环境：应用 + Istio 策略 + APISIX 网关 + 可观测性（Collector/Tempo/Loki/Grafana）
+#   + Kafka（Strimzi，命名空间 kafka）+ analytics 消费者（components/kafka-analytics）
 #   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind | kubectl apply -f -
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -7,6 +8,10 @@ resources:
   - ../../mesh
   - ../../gateway
   - ../../observability
+  - ../../kafka
+# M8 Kafka 旁路：analytics Deployment + order 的 KAFKA_BROKERS（需要先安装 Strimzi Operator，见 scripts/k8s-up.sh）
+components:
+  - ../../components/kafka-analytics
 # 打开应用的 OpenTelemetry（base 中默认关闭）
 configMapGenerator:
   - name: otel-env

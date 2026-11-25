@@ -1,0 +1,66 @@
+# analytics（Go，franz-go 消费组 analytics）：消费 simple.order-events → analytics_svc.inbox 去重 → 按天聚合
+#   代码：services/analytics/main.go；设计与取舍：docs/kafka.md
+#   :8080 /healthz /readyz /metrics（analytics_* 指标，Prometheus 经 Istio 合并指标抓取）
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: analytics
+  namespace: simple
+  labels: { app: analytics }
+spec:
+  # 消费组内每个分区同一时刻只归一个成员；6 分区最多 6 个副本有意义。单副本足够演示
+  replicas: 1
+  selector: { matchLabels: { app: analytics } }
+  template:
+    metadata:
+      labels: { app: analytics, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      # 大于应用 SHUTDOWN_TIMEOUT：留时间提交 offset 并离开消费组（避免等 session timeout 才 rebalance）
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: analytics
+          image: simple/analytics:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: otel-env }
+          env:
+            - { name: LOG_LEVEL, value: "info" }
+            - { name: SHUTDOWN_TIMEOUT, value: "20s" }
+            - name: DATABASE_URL
+              value: "postgres://analytics_svc:analytics_svc@postgres:5432/simple?application_name=analytics"
+            # Strimzi 为 Kafka 集群 simple-kafka 生成的 bootstrap Service（命名空间 kafka）
+            - { name: KAFKA_BROKERS, value: "simple-kafka-kafka-bootstrap.kafka:9092" }
+            - { name: KAFKA_GROUP, value: "analytics" }
+          ports:
+            - { name: http, containerPort: 8080 }
+          resources:
+            requests: { cpu: 30m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          startupProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: analytics
+  namespace: simple
+  labels: { app: analytics }
+spec:
+  selector: { app: analytics }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080, appProtocol: http }

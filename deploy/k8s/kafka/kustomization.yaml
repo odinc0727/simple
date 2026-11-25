@@ -1,0 +1,16 @@
+# =============================================================================
+# Kafka（Strimzi 管理，命名空间 kafka）
+#   前提：Strimzi Cluster Operator 已用 Helm 安装到 kafka 命名空间（scripts/k8s-up.sh 第 5 步），
+#   否则 kafka.strimzi.io CRD 不存在，apply 会报 "no matches for kind Kafka"。
+#   Helm chart：oci://quay.io/strimzi-helm/strimzi-kafka-operator（1.3.1）
+#     https://strimzi.io/docs/operators/latest/deploying#deploying-cluster-operator-helm-chart-str
+# analytics 服务（Kafka 消费者）在 base/apps/analytics.yaml；order 的 KAFKA_BROKERS 由 overlays/kind 打开。
+# =============================================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: kafka
+labels:
+  - pairs: { app.kubernetes.io/part-of: simple }
+resources:
+  - namespace.yaml
+  - kafka.yaml

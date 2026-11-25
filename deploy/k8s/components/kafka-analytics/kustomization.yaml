@@ -1,0 +1,17 @@
+# =============================================================================
+# Kustomize Component：打开 M8 Kafka 旁路（order 的 Kafka relay + analytics 消费者）
+#   Component 文档：https://kubectl.docs.kubernetes.io/guides/config_management/components/
+# 用 Component 而不是放进 base 的原因：base 不依赖 Kafka（未安装 Strimzi 时 base 仍可单独部署，行为同 M7），
+#   需要 Kafka 的 overlay（overlays/kind）显式引入本组件 + ../../kafka（Strimzi Kafka 集群）。
+# =============================================================================
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - analytics.yaml
+patches:
+  # order 设置 KAFKA_BROKERS 后启动 Kafka relay（第二个游标 kafka_published_at，见 docs/kafka.md）
+  - target: { kind: Deployment, name: order }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: KAFKA_BROKERS, value: "simple-kafka-kafka-bootstrap.kafka:9092" }
