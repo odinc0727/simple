@@ -1,0 +1,11 @@
+# notification 服务依赖（精确固定版本，核实时间 2026-11-25，来源 PyPI）
+# aio-pika   https://docs.aio-pika.com/                   AMQP 0-9-1 asyncio 客户端（connect_robust 自动重连）
+# psycopg    https://www.psycopg.org/psycopg3/docs/       PostgreSQL 驱动（binary 包含 libpq，无需编译）
+# psycopg-pool https://www.psycopg.org/psycopg3/docs/advanced/pool.html
+# prometheus-client https://prometheus.github.io/client_python/
+# py-spy     https://github.com/benfred/py-spy            采样分析 / 线程转储（py-spy dump --pid 1）
+aio-pika==10.2.3
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+prometheus-client==0.26.0
+py-spy==0.4.4
