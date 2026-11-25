@@ -1,10 +1,10 @@
 # =============================================================================
 # brpc_service.cmake —— C++ bRPC 服务公共构建逻辑
 # =============================================================================
-# 提供函数 add_brpc_service(<target> SOURCES ... PROTOS ...)：
+# 提供函数 add_brpc_service(<target> SOURCES ... PROTOS ... [LIBS ...])：
 #   1. 用 protoc 把 PROTOS（相对 ${SIMPLE_PROTO_ROOT}）生成 C++ 代码
 #   2. 编译可执行文件，使用 C++26（-std=c++26）
-#   3. 静态链接 bRPC 及其依赖
+#   3. 静态链接 bRPC 及其依赖；LIBS 为额外依赖（例如 recommendation 的 libpq：PostgreSQL::PostgreSQL）
 #
 # 参考：
 #   CMake FindProtobuf / protobuf_generate：https://cmake.org/cmake/help/latest/module/FindProtobuf.html
@@ -23,7 +23,7 @@ find_path(BRPC_INCLUDE_DIR NAMES brpc/server.h REQUIRED)
 set(SIMPLE_PROTO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../proto" CACHE PATH "proto 根目录")
 
 function(add_brpc_service target)
-    cmake_parse_arguments(ARG "" "" "SOURCES;PROTOS" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;PROTOS;LIBS" ${ARGN})
     set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/gen")
     file(MAKE_DIRECTORY "${gen_dir}")
     set(gen_srcs)
@@ -51,5 +51,5 @@ function(add_brpc_service target)
     target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
     target_link_libraries(${target} PRIVATE
         ${BRPC_LIB} ${GFLAGS_LIB} protobuf::libprotobuf ${LEVELDB_LIB}
-        OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB Threads::Threads dl rt)
+        OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB Threads::Threads dl rt ${ARG_LIBS})
 endfunction()
