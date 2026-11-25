@@ -5,6 +5,9 @@
 # 验证链路：HTTP 下单 → order(Go) → pricing(C++ bRPC, gRPC 协议) → promotion(C++ bRPC, baidu_std)
 #           → inventory(Go gRPC) 预占 → place_order 存储函数写订单+outbox
 #           → relay → RabbitMQ → inventory 消费（inbox 幂等）→ 预占 confirmed
+#           → 支付回调(C payment-adapter, HMAC 验签) → payment_svc.outbox → payment.succeeded/failed
+#           → order 消费 → 订单 paid / cancelled → inventory 释放预占、notification 发通知
+#           另外：risk(C++) 大额拒单 → 403；recommendation(C++ + pgvector) 相似商品
 # 依赖：curl、python3（仅用于解析 JSON），以及已 `docker compose up` 的环境
 # =============================================================================
 set -euo pipefail
@@ -61,5 +64,60 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$ORDER/v1/orders" \
 psql "UPDATE inventory_svc.stock SET on_hand = 100000 WHERE product_id = '$CB'" >/dev/null
 echo "   → $code"
 [[ "$code" == "409" ]] || fail "expected 409, got $code"
+
+PAY="${PAYMENT_URL:-http://localhost:8085}"
+SECRET="${PAYMENT_HMAC_SECRET:-dev-only-secret}"
+BOB=019abb00-0000-7000-8000-000000000002
+# 计算 HMAC-SHA256(body) 并回调 payment-adapter；输出 HTTP 状态码
+pay() {
+  local sig
+  sig=$(python3 -c 'import hmac,hashlib,sys;print(hmac.new(sys.argv[1].encode(),sys.argv[2].encode(),hashlib.sha256).hexdigest())' "$SECRET" "$1")
+  curl -s -o /dev/null -w '%{http_code}' -X POST "$PAY/v1/payments/callback" -H "X-Signature: $sig" \
+       -H 'traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' -d "$1"
+}
+wait_sql() {  # wait_sql <sql> <expected>
+  local v=""
+  for _ in $(seq 1 50); do v=$(psql "$1"); [[ "$v" == "$2" ]] && return 0; sleep 0.2; done
+  fail "$1 → '$v' (expected '$2')"
+}
+total=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["total_cents"])' <<<"$resp")
+
+echo "6) 支付成功回调（HMAC 签名）→ 订单 paid → 通知 order_paid"
+pbody=$(printf '{"order_id":"%s","amount_cents":%s,"status":"succeeded","provider_txn_id":"txn-%s"}' "$oid" "$total" "$key")
+code=$(pay "$pbody"); echo "   callback → $code"; [[ "$code" == "200" ]] || fail "callback $code"
+wait_sql "SELECT status FROM order_svc.orders WHERE id = '$oid'" "paid"
+wait_sql "SELECT count(*) FROM notification_svc.notifications WHERE order_id = '$oid' AND template = 'order_paid'" "1"
+echo "   payment outbox: $(psql "SELECT status || ' traceparent=' || coalesce(headers->>'traceparent','-') FROM payment_svc.outbox WHERE payload->>'order_id' = '$oid'")"
+
+echo "7) 重放同一回调 → 幂等（payments 仍 1 行，outbox 仍 1 行）；错误签名 → 401"
+code=$(pay "$pbody"); [[ "$code" == "200" ]] || fail "replay $code"
+[[ "$(psql "SELECT count(*) FROM payment_svc.payments WHERE order_id = '$oid'")" == "1" ]] || fail "duplicate payment row"
+[[ "$(psql "SELECT count(*) FROM payment_svc.outbox WHERE payload->>'order_id' = '$oid'")" == "1" ]] || fail "duplicate payment event"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$PAY/v1/payments/callback" -H 'X-Signature: deadbeef' -d "$pbody")
+[[ "$code" == "401" ]] || fail "bad signature → $code"; echo "   replay 200 (no-op), bad signature 401 ✔"
+
+echo "8) 支付失败 → 订单 cancelled → 预占 released（补偿）→ 通知 order_cancelled"
+r2=$(curl -fsS -X POST "$ORDER/v1/orders" -d "$(printf '{"customer_id":"%s","items":[{"product_id":"%s","quantity":1}],"ship_to":{"lon":116.40,"lat":39.90}}' "$BOB" "$MS")")
+oid3=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["order_id"])' <<<"$r2")
+t3=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["total_cents"])' <<<"$r2")
+wait_sql "SELECT string_agg(DISTINCT status, ',') FROM inventory_svc.reservations WHERE order_id = '$oid3'" "confirmed"
+code=$(pay "$(printf '{"order_id":"%s","amount_cents":%s,"status":"failed","provider_txn_id":"txn-fail-%s"}' "$oid3" "$t3" "$key")")
+[[ "$code" == "200" ]] || fail "failed callback $code"
+wait_sql "SELECT status FROM order_svc.orders WHERE id = '$oid3'" "cancelled"
+wait_sql "SELECT string_agg(DISTINCT status, ',') FROM inventory_svc.reservations WHERE order_id = '$oid3'" "released"
+wait_sql "SELECT count(*) FROM notification_svc.notifications WHERE order_id = '$oid3' AND template = 'order_cancelled'" "1"
+echo "   order $oid3 cancelled, reservation released ✔"
+
+echo "9) 风控（C++ risk）：大额订单（MN-001 × 40 ≈ 63960 元）→ HTTP 403"
+MN=019abb00-0000-7000-8000-000000000103
+code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$ORDER/v1/orders" \
+  -d "$(printf '{"customer_id":"%s","items":[{"product_id":"%s","quantity":40}],"ship_to":{"lon":121.47,"lat":31.23}}' "$BOB" "$MN")")
+echo "   → $code"; [[ "$code" == "403" ]] || fail "expected 403 from risk reject, got $code"
+
+echo "10) 推荐（C++ recommendation + pgvector HNSW）：与 KB-001 相似的商品"
+rec=$(curl -fsS -X POST "${RECO_URL:-http://localhost:8004}/simple.recommendation.v1.RecommendationService/Similar" \
+  -H 'Content-Type: application/json' -d "{\"product_id\":\"$KB\",\"limit\":3}")
+echo "   $rec"
+[[ "$(python3 -c 'import json,sys;print(len(json.load(sys.stdin)["products"]))' <<<"$rec")" == "3" ]] || fail "recommendation"
 
 echo "SMOKE OK  order_id=$oid"
