@@ -1,0 +1,67 @@
+# inventory：Deployment + Service。镜像在本地构建后用 kind load 导入（见 scripts/k8s-up.sh）
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory
+  labels: { app: inventory }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: inventory } }
+  template:
+    metadata:
+      labels: { app: inventory, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: inventory
+          image: simple/inventory:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: LOG_LEVEL
+              value: "info"
+            - name: SHUTDOWN_TIMEOUT
+              value: "20s"
+            - name: OTEL_SDK_DISABLED
+              value: "true"
+            - name: DATABASE_URL
+              value: "postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30"
+            - name: AMQP_URL
+              value: "amqp://simple:simple@rabbitmq:5672/"
+            - name: EXPIRY_INTERVAL
+              value: "30s"
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: grpc, containerPort: 9090 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          # 探针：startup 兜住慢启动；liveness 只看进程；readiness 看依赖（摘流量而不重启）
+          #   https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+          startupProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  labels: { app: inventory }
+spec:
+  selector: { app: inventory }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080, appProtocol: http }
+    - { name: grpc, port: 9090, targetPort: 9090, appProtocol: grpc }

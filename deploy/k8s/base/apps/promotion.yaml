@@ -1,0 +1,56 @@
+# promotion：Deployment + Service。镜像在本地构建后用 kind load 导入（见 scripts/k8s-up.sh）
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotion
+  labels: { app: promotion }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: promotion } }
+  template:
+    metadata:
+      labels: { app: promotion, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8002"
+        prometheus.io/path: "/brpc_metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: promotion
+          image: simple/promotion:dev
+          imagePullPolicy: IfNotPresent
+          args: ["--port=8002"]
+          env:
+          ports:
+            - { name: tcp-brpc, containerPort: 8002 }
+          securityContext:
+            capabilities: { add: [SYS_PTRACE] }   # 线程转储（eu-stack / gdb / py-spy）
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          # 探针：startup 兜住慢启动；liveness 只看进程；readiness 看依赖（摘流量而不重启）
+          #   https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+          startupProbe:
+            httpGet: { path: /health, port: 8002 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: 8002 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health, port: 8002 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: promotion
+  labels: { app: promotion }
+spec:
+  selector: { app: promotion }
+  ports:
+    - { name: tcp-brpc, port: 8002, targetPort: 8002, appProtocol: tcp }

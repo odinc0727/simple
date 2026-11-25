@@ -1,0 +1,61 @@
+# payment-adapter：Deployment + Service。镜像在本地构建后用 kind load 导入（见 scripts/k8s-up.sh）
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-adapter
+  labels: { app: payment-adapter }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: payment-adapter } }
+  template:
+    metadata:
+      labels: { app: payment-adapter, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: payment-adapter
+          image: simple/payment-adapter:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              value: "postgresql://payment_svc:payment_svc@postgres:5432/simple?application_name=payment-adapter"
+            - name: AMQP_HOST
+              value: "rabbitmq"
+            - name: PAYMENT_HMAC_SECRET
+              value: "dev-only-secret"
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext:
+            capabilities: { add: [SYS_PTRACE] }   # 线程转储（eu-stack / gdb / py-spy）
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          # 探针：startup 兜住慢启动；liveness 只看进程；readiness 看依赖（摘流量而不重启）
+          #   https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+          startupProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment-adapter
+  labels: { app: payment-adapter }
+spec:
+  selector: { app: payment-adapter }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080, appProtocol: http }

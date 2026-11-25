@@ -1,0 +1,9 @@
+# 命名空间内强制 mTLS：https://istio.io/latest/docs/reference/config/security/peer_authentication/
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: simple
+spec:
+  mtls:
+    mode: STRICT

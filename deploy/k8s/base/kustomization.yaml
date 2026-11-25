@@ -1,0 +1,30 @@
+# =============================================================================
+# 基础清单（Kustomize 5.8）：https://kubectl.docs.kubernetes.io/references/kustomize/
+# 构建（configMapGenerator 引用了 deploy/compose 下的共享配置，需放开加载限制）：
+#   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind
+# =============================================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: simple
+labels:
+  - pairs: { app.kubernetes.io/part-of: simple }
+resources:
+  - namespace.yaml
+  - infra/postgres.yaml
+  - infra/migrate-job.yaml
+  - infra/rabbitmq.yaml
+  - apps/promotion.yaml
+  - apps/pricing.yaml
+  - apps/risk.yaml
+  - apps/recommendation.yaml
+  - apps/inventory.yaml
+  - apps/order.yaml
+  - apps/notification.yaml
+  - apps/payment-adapter.yaml
+  - apps/bff.yaml
+  - apps/web.yaml
+configMapGenerator:
+  - name: rabbitmq-config
+    files:
+      - rabbitmq.conf=../../compose/rabbitmq/rabbitmq.conf
+      - definitions.json=../../compose/rabbitmq/definitions.json

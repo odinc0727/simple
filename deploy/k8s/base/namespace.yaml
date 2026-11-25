@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: simple
+  labels:
+    # 自动注入 Istio sidecar：https://istio.io/latest/docs/setup/additional-setup/sidecar-injection/
+    istio-injection: enabled

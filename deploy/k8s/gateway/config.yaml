@@ -1,0 +1,23 @@
+# =============================================================================
+# APISIX 3.21 配置（standalone / 数据面模式：路由来自 apisix.yaml 文件，无需 etcd 与 Admin API）
+#   部署模式：https://apisix.apache.org/docs/apisix/deployment-modes/#standalone
+#   配置项参考：https://github.com/apache/apisix/blob/release/3.21/conf/config.yaml.example
+# =============================================================================
+deployment:
+  role: data_plane
+  role_data_plane:
+    config_provider: yaml
+
+apisix:
+  node_listen: 9080
+  enable_admin: false
+  # 真实客户端 IP（kind NodePort 场景下为节点 SNAT 地址；生产在 L4 LB 后启用 PROXY protocol）
+  enable_ipv6: false
+
+nginx_config:
+  error_log_level: warn
+
+plugin_attr:
+  prometheus:
+    export_uri: /apisix/prometheus/metrics
+    export_addr: { ip: 0.0.0.0, port: 9091 }

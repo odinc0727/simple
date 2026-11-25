@@ -1,0 +1,8 @@
+# kind 本地环境：应用 + Istio 策略 + APISIX 网关
+#   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind | kubectl apply -f -
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - ../../mesh
+  - ../../gateway

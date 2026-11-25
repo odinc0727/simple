@@ -1,0 +1,21 @@
+# =============================================================================
+# kind 本地集群（单节点）。https://kind.sigs.k8s.io/docs/user/configuration/
+#   kind create cluster --name simple --config deploy/k8s/kind/cluster.yaml
+# 端口映射（仅绑定 127.0.0.1）：
+#   18080 → NodePort 30080 → APISIX 网关（入口：/ 前端，/graphql BFF）
+#   19090 → NodePort 30090 → Prometheus
+# 节点镜像 kindest/node:v1.37.0 来自 kind v0.33.0 发布说明：https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
+# =============================================================================
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: simple
+networking:
+  # nftables 模式的 kube-proxy：本机内核缺少 xt_statistic 模块，iptables 模式无法为多端点 Service 生成规则
+  #   （日志 "Extension statistic revision 0 not supported"）。https://kind.sigs.k8s.io/docs/user/configuration/#kube-proxy-mode
+  kubeProxyMode: nftables
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0
+    extraPortMappings:
+      - { containerPort: 30080, hostPort: 18080, listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 30090, hostPort: 19090, listenAddress: "127.0.0.1", protocol: TCP }

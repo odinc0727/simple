@@ -1,0 +1,25 @@
+# 迁移 Job：镜像 simple/migrate:dev（db/migrate.Dockerfile，内含 db/migrations 与 scripts/migrate.sh）。
+# 幂等：已执行版本记录在 public.schema_migrations，可重复运行。
+# 借助 Istio 原生 sidecar（ENABLE_NATIVE_SIDECARS），主容器退出后 Job 能正常完成。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 20
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: migrate }
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: simple/migrate:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGUSER, value: postgres }
+            - { name: PGDATABASE, value: simple }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: postgres-superuser, key: POSTGRES_PASSWORD } }

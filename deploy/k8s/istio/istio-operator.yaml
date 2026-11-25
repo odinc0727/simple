@@ -1,0 +1,37 @@
+# =============================================================================
+# Istio 1.32 安装配置（istioctl install -f deploy/k8s/istio/istio-operator.yaml -y）
+#   istioctl 安装：https://istio.io/latest/docs/setup/install/istioctl/
+#   配置档（profile）：https://istio.io/latest/docs/setup/additional-setup/config-profiles/
+#   说明：Istio 官方 Helm 仓库索引暂未出现 1.32.0（核实于 2026-11-25），因此用同版本 istioctl 安装。
+# minimal：只装 istiod（不装 ingress/egress gateway；南北向入口由 APISIX 承担）
+# =============================================================================
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: minimal
+  meshConfig:
+    # Envoy 访问日志（JSON 到 stdout）：https://istio.io/latest/docs/tasks/observability/logs/access-log/
+    accessLogFile: /dev/stdout
+    accessLogEncoding: JSON
+    # 应用指标与 Envoy 指标合并到 :15020/stats/prometheus，Prometheus 无需穿过 mTLS 抓取
+    #   https://istio.io/latest/docs/ops/integrations/prometheus/#option-1-metrics-merging
+    enablePrometheusMerge: true
+    defaultConfig:
+      # 应用容器等 sidecar 就绪后再启动，避免启动早期出站请求失败
+      holdApplicationUntilProxyStarts: true
+  components:
+    pilot:
+      k8s:
+        resources:
+          requests: { cpu: 100m, memory: 256Mi }
+  values:
+    pilot:
+      env:
+        # Kubernetes 原生 sidecar（initContainers + restartPolicy: Always），Job 可正常结束
+        #   https://istio.io/latest/blog/2023/native-sidecars/
+        ENABLE_NATIVE_SIDECARS: "true"
+    global:
+      proxy:
+        resources:
+          requests: { cpu: 10m, memory: 40Mi }
+          limits: { memory: 256Mi }

@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - apisix.k8s.yaml
+configMapGenerator:
+  - name: apisix-conf
+    namespace: gateway
+    files: [config.yaml, apisix.yaml]

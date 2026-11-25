@@ -1,0 +1,37 @@
+# =============================================================================
+# prometheus-community/prometheus Helm chart values（chart 30.0.1 / Prometheus v3.16.0）
+#   https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus
+# 只部署 Prometheus server；抓取方式：
+#   - kubernetes-pods：按 prometheus.io/* 注解发现。Istio 注入后注解被改写为 :15020/stats/prometheus，
+#     其中合并了 Envoy 指标与应用自身指标（enablePrometheusMerge）
+#   - istiod：控制面指标
+# =============================================================================
+alertmanager: { enabled: false }
+prometheus-pushgateway: { enabled: false }
+prometheus-node-exporter: { enabled: false }
+kube-state-metrics: { enabled: false }
+
+server:
+  image:
+    tag: v3.16.0
+  global:
+    scrape_interval: 15s
+  persistentVolume: { enabled: false }
+  retention: 2d
+  podAnnotations:
+    sidecar.istio.io/inject: "false"
+  service:
+    type: NodePort
+    nodePort: 30090
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+
+extraScrapeConfigs: |
+  - job_name: istiod
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces: { names: [istio-system] }
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+        action: keep
+        regex: istiod;http-monitoring

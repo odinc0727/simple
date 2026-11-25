@@ -1,0 +1,212 @@
+# =============================================================================
+# DestinationRule：连接池（舱壁）+ 异常检测（熔断 / 实例剔除）+ 负载均衡
+#   https://istio.io/latest/docs/reference/config/networking/destination-rule/
+#   熔断任务示例：https://istio.io/latest/docs/tasks/traffic-management/circuit-breaking/
+# 说明：gRPC 的错误状态在 Envoy 中映射为 HTTP 状态参与 consecutive5xxErrors 统计；
+#       TCP 服务（promotion）用 consecutiveGatewayErrors（连接失败 / 超时）。
+# =============================================================================
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: order
+  namespace: simple
+spec:
+  host: order.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: inventory
+  namespace: simple
+spec:
+  host: inventory.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: pricing
+  namespace: simple
+spec:
+  host: pricing.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 100
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 500
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: risk
+  namespace: simple
+spec:
+  host: risk.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 100
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 500
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: recommendation
+  namespace: simple
+spec:
+  host: recommendation.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 50
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 200
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: bff
+  namespace: simple
+spec:
+  host: bff.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 200
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 1000
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: payment-adapter
+  namespace: simple
+spec:
+  host: payment-adapter.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: ROUND_ROBIN
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 50
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 200
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: promotion
+  namespace: simple
+spec:
+  host: promotion.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: ROUND_ROBIN
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 100
+        connectTimeout: 1s
+      # TCP 服务：无 HTTP 连接池参数
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutiveGatewayErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

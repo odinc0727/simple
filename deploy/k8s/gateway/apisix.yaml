@@ -1,0 +1,60 @@
+# =============================================================================
+# APISIX 路由（standalone，文件末尾必须有 #END）
+#   限流（漏桶，按请求速率）：  https://apisix.apache.org/docs/apisix/plugins/limit-req/
+#   限流（固定窗口，按次数）：  https://apisix.apache.org/docs/apisix/plugins/limit-count/
+#   并发限制：                  https://apisix.apache.org/docs/apisix/plugins/limit-conn/
+#   网关熔断：                  https://apisix.apache.org/docs/apisix/plugins/api-breaker/
+#   Prometheus：                https://apisix.apache.org/docs/apisix/plugins/prometheus/
+#   请求 ID：                   https://apisix.apache.org/docs/apisix/plugins/request-id/
+# 上游使用 pass_host: node，让 Host 头等于 Service FQDN —— APISIX 的 Istio sidecar 据此匹配网格路由并走 mTLS。
+# =============================================================================
+routes:
+  - id: graphql
+    uri: /graphql
+    methods: [GET, POST, OPTIONS]
+    upstream_id: bff
+    plugins:
+      request-id: { include_in_response: true }
+      # 每个客户端 IP：稳定 20 rps，突发 10（超出 burst 直接 429）
+      limit-req: { rate: 20, burst: 10, key_type: var, key: remote_addr, rejected_code: 429, rejected_msg: "rate limited" }
+      # 每个客户端 IP 每分钟最多 600 次（返回 X-RateLimit-* 头）
+      limit-count: { count: 600, time_window: 60, key_type: var, key: remote_addr, rejected_code: 429, policy: local, show_limit_quota_header: true }
+      # 单 IP 并发上限（舱壁）
+      limit-conn: { conn: 50, burst: 20, default_conn_delay: 0.1, key_type: var, key: remote_addr, rejected_code: 503 }
+      # 上游连续 3 次 5xx → 熔断（直接返回 503），之后指数退避试探恢复，最长 30s
+      api-breaker:
+        break_response_code: 503
+        break_response_body: '{"errors":[{"message":"upstream circuit open","extensions":{"code":"UNAVAILABLE"}}]}'
+        max_breaker_sec: 30
+        unhealthy: { http_statuses: [500, 502, 503, 504], failures: 3 }
+        healthy: { http_statuses: [200], successes: 3 }
+      prometheus: { prefer_name: true }
+
+  - id: web
+    uri: /*
+    methods: [GET, HEAD]
+    upstream_id: web
+    plugins:
+      limit-count: { count: 3000, time_window: 60, key_type: var, key: remote_addr, rejected_code: 429, policy: local }
+      prometheus: { prefer_name: true }
+
+upstreams:
+  - id: bff
+    type: roundrobin
+    pass_host: node
+    scheme: http
+    nodes:
+      "bff.simple.svc.cluster.local:4000": 1
+    timeout: { connect: 2, send: 10, read: 10 }
+    retries: 1
+    retry_timeout: 5
+    keepalive_pool: { size: 64, idle_timeout: 60, requests: 1000 }
+
+  - id: web
+    type: roundrobin
+    pass_host: node
+    scheme: http
+    nodes:
+      "web.simple.svc.cluster.local:8080": 1
+    timeout: { connect: 2, send: 5, read: 5 }
+#END
