@@ -18,6 +18,11 @@ spec:
         prometheus.io/path: /metrics/per-object
     spec:
       terminationGracePeriodSeconds: 60
+      # 以 rabbitmq 用户（uid/gid 999）直接运行：以 root 启动时，新 PVC 首次启动会由 root 生成 0400 的
+      #   .erlang.cookie，随后以 rabbitmq 身份运行的 Erlang 读取时报 eacces 并退出（第二次启动入口脚本 chown 后才恢复）。
+      #   实测于 kind + local-path（2026-11-26）。官方镜像支持非 root 运行：https://hub.docker.com/_/rabbitmq
+      #   Pod 安全上下文：https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
+      securityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
       containers:
         - name: rabbitmq
           image: rabbitmq:4.4.1-management
