@@ -87,7 +87,10 @@ func (c *orderEventConsumer) Handle(ctx context.Context, d amqp.Delivery) error 
 		result = "applied"
 	}
 	consumed.WithLabelValues(eventType, result).Inc()
-	if !d.Timestamp.IsZero() {
+	// 端到端延迟：优先用毫秒级头 x-created-at-ms（AMQP timestamp 属性只有秒级精度）
+	if ms, ok := d.Headers["x-created-at-ms"].(int64); ok {
+		consumeLag.WithLabelValues(eventType).Observe(time.Since(time.UnixMilli(ms)).Seconds())
+	} else if !d.Timestamp.IsZero() {
 		consumeLag.WithLabelValues(eventType).Observe(time.Since(d.Timestamp).Seconds())
 	}
 	slog.Info("event processed", "event_type", eventType, "event_id", d.MessageId, "order_id", ev.OrderID,

@@ -177,7 +177,8 @@ func (r *outboxRelay) relayOnce(parent context.Context) (int, error) {
 	confirms := make([]*amqp.DeferredConfirmation, len(msgs))
 	pubErrs := make([]error, len(msgs))
 	for i, m := range msgs {
-		hdr := amqp.Table{}
+		// AMQP 的 timestamp 属性只有秒级精度，另外放一个毫秒级创建时间头，供消费端计算端到端延迟
+		hdr := amqp.Table{"x-created-at-ms": m.createdAt.UnixMilli()}
 		var raw map[string]any
 		if json.Unmarshal(m.headers, &raw) == nil {
 			for k, v := range raw {
