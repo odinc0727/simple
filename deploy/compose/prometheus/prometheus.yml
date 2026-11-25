@@ -33,6 +33,16 @@ scrape_configs:
         labels: { service: pricing }
       - targets: ["promotion:8002"]
         labels: { service: promotion }
+      - targets: ["risk:8003"]
+        labels: { service: risk }
+      - targets: ["recommendation:8004"]
+        labels: { service: recommendation }
+
+  # C 服务：payment-adapter 手写 Prometheus 文本格式
+  - job_name: c-services
+    static_configs:
+      - targets: ["payment-adapter:8080"]
+        labels: { service: payment-adapter }
 
   # RabbitMQ 内置 Prometheus 插件；/metrics/per-object 提供逐队列指标（队列深度、消费者数）
   # https://www.rabbitmq.com/docs/prometheus

@@ -58,14 +58,15 @@ services:
   rabbitmq:
     image: rabbitmq:4.4.1-management
     hostname: rabbitmq          # RabbitMQ 节点名依赖 hostname，固定后数据卷可复用
-    environment:
-      RABBITMQ_DEFAULT_USER: simple
-      RABBITMQ_DEFAULT_PASS: simple
+    # 用户、交换机、备用交换机策略来自 definitions.json（见 rabbitmq/rabbitmq.conf 注释）
     ports:
       - "127.0.0.1:5672:5672"     # AMQP
       - "127.0.0.1:15672:15672"   # 管理界面 http://localhost:15672 （simple/simple）
       - "127.0.0.1:15692:15692"   # Prometheus 指标 /metrics
-    volumes: [rabbitdata:/var/lib/rabbitmq]
+    volumes:
+      - rabbitdata:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-simple.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
     healthcheck:
       # https://www.rabbitmq.com/docs/monitoring#health-checks
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
@@ -114,6 +115,67 @@ services:
       timeout: 2s
       retries: 20
 
+  risk:
+    build:
+      context: ../..
+      dockerfile: services/brpc.Dockerfile
+      args: { SERVICE: risk }
+    image: simple/risk:dev
+    cap_add: [SYS_PTRACE]
+    restart: unless-stopped
+    command: ["--port=8003"]
+    ports: ["127.0.0.1:8003:8003"]
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8003/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  recommendation:
+    build:
+      context: ../..
+      dockerfile: services/brpc.Dockerfile
+      args: { SERVICE: recommendation }
+    image: simple/recommendation:dev
+    cap_add: [SYS_PTRACE]
+    restart: unless-stopped
+    command: ["--port=8004", "--pg_pool_size=4"]
+    environment:
+      DATABASE_URL: postgresql://recommendation_svc:recommendation_svc@postgres:5432/simple?application_name=recommendation
+    ports: ["127.0.0.1:8004:8004"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8004/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  # ---------------------------------------------------------------------------
+  # C 服务：payment-adapter（支付回调验签 + outbox relay），:8080 /v1/payments/callback /healthz /readyz /metrics
+  # ---------------------------------------------------------------------------
+  payment-adapter:
+    build: ../../services/payment-adapter
+    image: simple/payment-adapter:dev
+    cap_add: [SYS_PTRACE]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://payment_svc:payment_svc@postgres:5432/simple?application_name=payment-adapter
+      AMQP_HOST: rabbitmq
+      PAYMENT_HMAC_SECRET: dev-only-secret     # 仅开发；生产用 Secret 注入
+    ports: ["127.0.0.1:8085:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # ---------------------------------------------------------------------------
   # Go 服务：:8080 HTTP（业务 + /healthz /readyz /metrics /debug/pprof），:9090 gRPC
   # ---------------------------------------------------------------------------
@@ -153,6 +215,8 @@ services:
       AMQP_URL: amqp://simple:simple@rabbitmq:5672/
       INVENTORY_ADDR: dns:///inventory:9090
       PRICING_ADDR: dns:///pricing:8001
+      RISK_ADDR: dns:///risk:8003
+      RISK_TIMEOUT: 150ms
       PRICING_TIMEOUT: 300ms
       INVENTORY_TIMEOUT: 800ms
       RELAY_INTERVAL: 200ms
@@ -162,6 +226,7 @@ services:
       rabbitmq: { condition: service_healthy }
       inventory: { condition: service_healthy }
       pricing: { condition: service_healthy }
+      risk: { condition: service_healthy }
     stop_grace_period: 25s
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]

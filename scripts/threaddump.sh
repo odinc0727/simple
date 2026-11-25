@@ -7,14 +7,14 @@
 #   Go（order、inventory）：
 #     pprof goroutine dump（debug=2 为完整栈，等价于 Java jstack）
 #     https://pkg.go.dev/runtime/pprof#Profile ；https://go.dev/doc/diagnostics
-#   C++ bRPC（pricing、promotion）：
+#   C++ bRPC（pricing、promotion、risk、recommendation）：
 #     1) bRPC 内置 /threads（pthread 栈）与 /bthreads（bthread 状态）
 #        https://github.com/apache/brpc/blob/master/docs/cn/threads.md
 #     2) eu-stack -p 1：elfutils 抓取所有线程原生栈（需要容器 cap_add: SYS_PTRACE）
 #        https://sourceware.org/elfutils/
-#   Python（notification，规划中）：py-spy dump --pid 1
+#   Python（notification）：py-spy dump --pid 1
 #        https://github.com/benfred/py-spy
-#   C（payment-adapter，规划中）：eu-stack / gdb -batch -ex "thread apply all bt"
+#   C（payment-adapter）：eu-stack -p 1，失败时 gdb -batch -ex "thread apply all bt"
 # =============================================================================
 set -euo pipefail
 svc="${1:?usage: threaddump.sh <service> [out_dir]}"
@@ -29,8 +29,8 @@ case "$svc" in
     "${C[@]}" exec -T "$svc" curl -fsS "http://localhost:8080/debug/pprof/goroutine?debug=2" > "$f"
     echo "goroutine dump: $f ($(grep -c '^goroutine ' "$f") goroutines)"
     ;;
-  pricing|promotion)
-    port=$([[ "$svc" == pricing ]] && echo 8001 || echo 8002)
+  pricing|promotion|risk|recommendation)
+    case "$svc" in pricing) port=8001 ;; promotion) port=8002 ;; risk) port=8003 ;; recommendation) port=8004 ;; esac
     f="$out/$svc-threads-$ts.txt"
     {
       echo "===== eu-stack -p 1 ====="
@@ -38,6 +38,14 @@ case "$svc" in
       echo; echo "===== bRPC /bthreads ====="
       "${C[@]}" exec -T "$svc" curl -fsS "http://localhost:$port/bthreads" 2>&1 || true
     } > "$f"
+    echo "thread dump: $f ($(grep -c '^TID ' "$f" || true) threads)"
+    ;;
+  payment-adapter)
+    # C 服务：eu-stack（elfutils）抓全部线程栈；gdb 作为备选
+    # https://sourceware.org/elfutils/  https://sourceware.org/gdb/current/onlinedocs/gdb.html/Threads.html
+    f="$out/$svc-threads-$ts.txt"
+    "${C[@]}" exec -T "$svc" eu-stack -p 1 > "$f" 2>&1 \
+      || "${C[@]}" exec -T "$svc" gdb -p 1 -batch -ex 'thread apply all bt' > "$f" 2>&1
     echo "thread dump: $f ($(grep -c '^TID ' "$f" || true) threads)"
     ;;
   notification)
