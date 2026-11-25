@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -131,7 +132,7 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 	if err != nil {
 		// ---- 5. 补偿：释放刚才的预占 ----
 		s.compensate(orderID.String(), "place_order failed")
-		return nil, s.mapDBErr(err)
+		return nil, s.mapDBErr(ctx, err)
 	}
 	if savedID != orderID {
 		// 幂等命中：之前已用同一 idempotency_key 下过单，本次预占需要释放
@@ -231,7 +232,9 @@ func (s *orderService) compensate(orderID, reason string) {
 	}()
 }
 
-func (s *orderService) mapDBErr(err error) error {
+// mapDBErr 把数据库错误映射为 gRPC 状态。未识别的错误只记日志，对外返回不含 SQL 细节的通用信息
+// （演练中发现原实现把约束名 / SQL 报错原文透传给了客户端），客户端凭 trace_id 找运维排查。
+func (s *orderService) mapDBErr(ctx context.Context, err error) error {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch {
@@ -243,7 +246,8 @@ func (s *orderService) mapDBErr(err error) error {
 		}
 	}
 	ordersPlaced.WithLabelValues("error").Inc()
-	return status.Errorf(codes.Internal, "place order: %v", err)
+	slog.ErrorContext(ctx, "place order failed", "err", err)
+	return status.Errorf(codes.Internal, "internal error (trace_id=%s)", trace.SpanContextFromContext(ctx).TraceID())
 }
 
 // GetOrder 读取订单与明细。
