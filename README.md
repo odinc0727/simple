@@ -30,7 +30,10 @@ scripts/db-check.sh
 # 4) 端到端冒烟测试（下单 → 计价 → 预占 → outbox → RabbitMQ → 消费确认 → 幂等）
 scripts/smoke.sh
 
-# 5) 压测（k6 容器）
+# 5) 可观测性（Prometheus :9090，Grafana :3000 admin/admin，看板“simple 总览”）
+docker compose -f deploy/compose/compose.yaml --profile obs up -d
+
+# 6) 压测（k6 容器）
 docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e RATE=100 -e DURATION=30s /scripts/order.js
 ```
 
@@ -42,6 +45,7 @@ docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e 
 | inventory | Go 1.27 | 8082→8080 HTTP，9092→9090 gRPC | 预占库存、消费订单事件 |
 | pricing | C++26 / bRPC | 8001 | 计价；同端口支持 gRPC / baidu_std / HTTP+JSON |
 | promotion | C++26 / bRPC | 8002 | 促销规则（被 pricing 以 baidu_std 调用） |
+| notification | Python 3.15 | 8083→8080 | 消费 order.created，记录通知（inbox 幂等） |
 | postgres | PostgreSQL 19 | 5432 | `postgres/postgres`（各服务角色密码=角色名，仅开发） |
 | rabbitmq | RabbitMQ 4.4 | 5672、15672（管理界面）、15692（指标） | `simple/simple` |
 
@@ -74,6 +78,7 @@ curl -s localhost:8001/simple.pricing.v1.PricingService/Quote \
 ```bash
 scripts/threaddump.sh order       # Go goroutine 全量栈（pprof debug=2）
 scripts/threaddump.sh pricing     # eu-stack 原生线程栈 + bRPC /bthreads
+scripts/threaddump.sh notification  # py-spy dump
 ```
 输出在 `diagnostics/out/`。
 
@@ -87,6 +92,19 @@ curl 'localhost:8002/flags/fail_ratio?setvalue=0'
 # 停掉 pricing → order 降级为原价（pricing_degraded=true），order_degraded_total 指标增加
 docker compose -f deploy/compose/compose.yaml stop pricing
 ```
+
+## 当前进度（2026-11-26）
+
+| 里程碑 | 状态 |
+|---|---|
+| M1 骨架 / 文档 / 数据库迁移 / compose(PG+RabbitMQ) | ✅ 已完成并验证（`scripts/db-check.sh`） |
+| M2 order + inventory(Go) + pricing/promotion(C++ bRPC) + outbox→RabbitMQ | ✅ 已完成并验证（`scripts/smoke.sh`、k6 500 单/秒 20s 无错误） |
+| M3 notification(Python) | ✅ 已完成并验证；payment-adapter(C)、recommendation/risk(C++) ⏳ 未开始 |
+| M4 BFF(Node/TS GraphQL) + web(React) | ⏳ 未开始 |
+| M5 可观测性 | 🔶 Prometheus + Grafana + 告警规则 + postgres_exporter 已完成；OpenTelemetry 链路追踪、Loki 日志 ⏳ 未开始 |
+| M6 kind + Istio + APISIX | ⏳ 未开始 |
+| M7 故障演练手册 | 🔶 README 中已有应用层降级演练 |
+| M8 Kafka | ⏳ 未开始 |
 
 ## 目录
 
