@@ -27,17 +27,26 @@ docker compose -f deploy/compose/compose.yaml ps
 # 3) 数据库特性自检（uuidv7 / 向量 / 距离 / 触发器 / 外键 / RLS / 列权限 / 物化视图 / 分区）
 scripts/db-check.sh
 
-# 4) 端到端冒烟测试（下单 → 计价 → 预占 → outbox → RabbitMQ → 消费确认 → 幂等）
+# 4) 端到端冒烟测试（下单 → 计价 → 预占 → outbox → RabbitMQ → 消费确认 → 幂等
+#    → 支付回调(C) → paid/cancelled → 通知；风控拒单；相似商品推荐）
 scripts/smoke.sh
+scripts/smoke-graphql.sh                       # 经 BFF 的 GraphQL 冒烟（RLS、风控、taskStatus）
+WEB_URL=http://localhost:8088 npm --prefix services/web ci && npm --prefix services/web run e2e   # 浏览器 e2e（需本机 Chrome）
 
-# 5) 可观测性（Prometheus :9090，Grafana :3000 admin/admin，看板“simple 总览”）
+# 5) 可观测性（Prometheus :9090，Grafana :3000 admin/admin，看板“simple 总览”；
+#    OTel Collector :4317/:4318 → Tempo :3200（链路）/ Loki :3100（日志，按 trace_id 关联））
 docker compose -f deploy/compose/compose.yaml --profile obs up -d
 
 # 6) 压测（k6 容器）
 docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e RATE=100 -e DURATION=30s /scripts/order.js
+
+# 7) Kubernetes（kind + Istio + APISIX + Prometheus），详见 deploy/k8s/README.md
+scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/graphql，Prometheus localhost:19090
 ```
 
-## 服务与端口（当前已实现）
+浏览器访问前端：http://localhost:8088 （nginx 托管 React，`/graphql` 反代到 BFF）。
+
+## 服务与端口（compose）
 
 | 服务 | 语言 | 端口（宿主机→容器） | 说明 |
 |---|---|---|---|
@@ -45,7 +54,13 @@ docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e 
 | inventory | Go 1.27 | 8082→8080 HTTP，9092→9090 gRPC | 预占库存、消费订单事件 |
 | pricing | C++26 / bRPC | 8001 | 计价；同端口支持 gRPC / baidu_std / HTTP+JSON |
 | promotion | C++26 / bRPC | 8002 | 促销规则（被 pricing 以 baidu_std 调用） |
-| notification | Python 3.15 | 8083→8080 | 消费 order.created，记录通知（inbox 幂等） |
+| notification | Python 3.15 | 8083→8080 | 消费 order.created / order.paid / order.cancelled，记录通知（inbox 幂等） |
+| risk | C++26 / bRPC | 8003 | 规则风控（大额/高频拒单），order 下单前同步调用 |
+| recommendation | C++26 / bRPC | 8004 | 相似商品（pgvector HNSW 余弦距离） |
+| payment-adapter | C23 | 8085→8080 | 支付回调 `POST /v1/payments/callback`（HMAC 验签、幂等）+ outbox relay → RabbitMQ |
+| bff | Node.js 26 / TypeScript 7 | 4000 | GraphQL（graphql-yoga），`x-customer-id` 身份 + RLS，推荐失败降级为空列表 |
+| web | React 19 / Vite 8（nginx） | 8088→8080 | 下单、订单时间线、任务状态（outbox/inbox） |
+| otel-collector / tempo / loki / grafana | — | 4317·4318 / 3200 / 3100 / 3000 | `obs` profile：链路、日志、看板 |
 | postgres | PostgreSQL 19 | 5432 | `postgres/postgres`（各服务角色密码=角色名，仅开发） |
 | rabbitmq | RabbitMQ 4.4 | 5672、15672（管理界面）、15692（指标） | `simple/simple` |
 
@@ -68,6 +83,9 @@ curl -s localhost:8001/simple.pricing.v1.PricingService/Quote \
 | 目的 | 地址 |
 |---|---|
 | 存活 / 就绪 | `localhost:8081/healthz`、`localhost:8081/readyz`（inventory 为 8082）；bRPC：`localhost:8001/health` |
+| 链路追踪 | Grafana → Explore → Tempo（服务 bff / order / inventory / notification）；traceparent 经 outbox 行与 AMQP 头跨 MQ 传递 |
+| 日志 | Grafana → Explore → Loki：`{service_namespace="simple"} \| trace_id="<id>"`；Tempo 中 span 可一键跳转到日志 |
+| GraphQL 任务状态 | `query { taskStatus { outbox { source status messages } } }` |
 | Prometheus 指标 | Go：`/metrics`；bRPC：`/brpc_metrics`；RabbitMQ：`localhost:15692/metrics` |
 | Outbox 积压与后台任务 | `localhost:8081/debug/outbox`；SQL：`ops.v_outbox_status`、`ops.v_inbox_status`、`ops.v_job_latest` |
 | 队列状态 | http://localhost:15672 （队列 `inventory.order-events`、死信 `*.dlq`、未路由 `simple.events.unrouted`） |
@@ -79,6 +97,8 @@ curl -s localhost:8001/simple.pricing.v1.PricingService/Quote \
 scripts/threaddump.sh order       # Go goroutine 全量栈（pprof debug=2）
 scripts/threaddump.sh pricing     # eu-stack 原生线程栈 + bRPC /bthreads
 scripts/threaddump.sh notification  # py-spy dump
+scripts/threaddump.sh risk          # 同 pricing（recommendation 亦同）
+scripts/threaddump.sh payment-adapter  # C：eu-stack 原生线程栈
 ```
 输出在 `diagnostics/out/`。
 
@@ -91,7 +111,11 @@ curl 'localhost:8002/flags/fail_ratio?setvalue=1'
 curl 'localhost:8002/flags/fail_ratio?setvalue=0'
 # 停掉 pricing → order 降级为原价（pricing_degraded=true），order_degraded_total 指标增加
 docker compose -f deploy/compose/compose.yaml stop pricing
+# 停掉 recommendation → BFF 的 similar 返回 []，bff_degraded_total 增加
+docker compose -f deploy/compose/compose.yaml stop recommendation
 ```
+
+网关限流 / 网关熔断（APISIX）与网格异常检测 / 重试 / 超时（Istio）演练见 [deploy/k8s/README.md](deploy/k8s/README.md)。
 
 ## 当前进度（2026-11-26）
 
@@ -99,11 +123,11 @@ docker compose -f deploy/compose/compose.yaml stop pricing
 |---|---|
 | M1 骨架 / 文档 / 数据库迁移 / compose(PG+RabbitMQ) | ✅ 已完成并验证（`scripts/db-check.sh`） |
 | M2 order + inventory(Go) + pricing/promotion(C++ bRPC) + outbox→RabbitMQ | ✅ 已完成并验证（`scripts/smoke.sh`、k6 500 单/秒 20s 无错误） |
-| M3 notification(Python) | ✅ 已完成并验证；payment-adapter(C)、recommendation/risk(C++) ⏳ 未开始 |
-| M4 BFF(Node/TS GraphQL) + web(React) | ⏳ 未开始 |
-| M5 可观测性 | 🔶 Prometheus + Grafana + 告警规则 + postgres_exporter 已完成；OpenTelemetry 链路追踪、Loki 日志 ⏳ 未开始 |
-| M6 kind + Istio + APISIX | ⏳ 未开始 |
-| M7 故障演练手册 | 🔶 README 中已有应用层降级演练 |
+| M3 notification(Python)、payment-adapter(C)、risk/recommendation(C++) | ✅ 已完成并验证（`scripts/smoke.sh` 步骤 1–10） |
+| M4 BFF(Node/TS GraphQL) + web(React) | ✅ 已完成并验证（`scripts/smoke-graphql.sh`、浏览器 e2e） |
+| M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志（trace_id 关联）已验证；C/C++ 服务暂无 OTel SDK |
+| M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测、重试、超时（见 deploy/k8s/README.md，含未验证项） |
+| M7 故障演练手册 | 🔶 应用层降级（本文）+ 网关/网格演练（deploy/k8s/README.md）；补偿与线程转储手册待整理 |
 | M8 Kafka | ⏳ 未开始 |
 
 ## 目录
