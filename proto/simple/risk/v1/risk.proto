@@ -1,0 +1,38 @@
+// =============================================================================
+// simple.risk.v1 —— 下单风控契约
+// 实现方：services/risk（C++26 + Apache bRPC）
+// 调用方：services/order（Go，gRPC 协议调用 bRPC 服务端）
+// 失败策略：order 侧 fail-open（风控不可用时放行并打点 order_degraded_total{reason="risk_unavailable"}），
+//           避免风控成为下单链路单点。
+// =============================================================================
+syntax = "proto3";
+
+package simple.risk.v1;
+
+option go_package = "simple/gen/go/simple/risk/v1;riskv1";
+option cc_generic_services = true;
+
+enum Decision {
+  DECISION_UNSPECIFIED = 0;
+  DECISION_APPROVE = 1;   // 放行
+  DECISION_REVIEW = 2;    // 放行但标记人工复核（演示中只记录）
+  DECISION_REJECT = 3;    // 拒绝下单
+}
+
+message AssessRequest {
+  string customer_id = 1;
+  int64 total_cents = 2;
+  int32 total_quantity = 3;
+  double ship_to_lon = 4;
+  double ship_to_lat = 5;
+}
+
+message AssessResponse {
+  int32 score = 1;                 // 0~100，越高风险越大
+  Decision decision = 2;
+  repeated string reasons = 3;     // 命中的规则
+}
+
+service RiskService {
+  rpc Assess(AssessRequest) returns (AssessResponse);
+}
