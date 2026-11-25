@@ -27,6 +27,10 @@ notification —— 订单通知服务（Python 3.15 + asyncio）
   aio-pika 健壮连接：https://docs.aio-pika.com/apidoc.html#aio_pika.connect_robust
   psycopg 异步连接池：https://www.psycopg.org/psycopg3/docs/advanced/pool.html
   prometheus_client：https://prometheus.github.io/client_python/
+  OpenTelemetry Python：https://opentelemetry.io/docs/languages/python/instrumentation/
+    从消息头提取 W3C traceparent（https://www.w3.org/TR/trace-context/），每条消息一个 consumer span；
+    日志自动带 trace_id / span_id，在 Grafana 中与 Tempo 链路互相跳转。
+    OTEL_SDK_DISABLED=true 时不导出（仍可提取上下文写日志）。
 """
 
 from __future__ import annotations
@@ -44,6 +48,12 @@ from typing import Any
 import aio_pika
 from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from opentelemetry import propagate, trace
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import SpanKind, Status, StatusCode
 from psycopg_pool import AsyncConnectionPool
 
 # ----------------------------------------------------------------------------
@@ -78,6 +88,11 @@ class JsonFormatter(logging.Formatter):
             "msg": record.getMessage(),
             "service": "notification",
         }
+        # 当前 span 的 trace_id / span_id（日志 ↔ 链路关联）
+        ctx = trace.get_current_span().get_span_context()
+        if ctx.is_valid:
+            data["trace_id"] = format(ctx.trace_id, "032x")
+            data["span_id"] = format(ctx.span_id, "016x")
         data |= getattr(record, "fields", {})
         return json.dumps(data, ensure_ascii=False)
 
@@ -90,6 +105,22 @@ log = logging.getLogger("notification")
 
 def info(msg: str, **fields: Any) -> None:
     log.info(msg, extra={"fields": fields})
+
+
+# ----------------------------------------------------------------------------
+# 链路追踪：OTLP/gRPC 导出到 Collector（OTEL_EXPORTER_OTLP_ENDPOINT，标准环境变量）
+#   https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/
+# ----------------------------------------------------------------------------
+def init_tracing() -> TracerProvider | None:
+    if os.getenv("OTEL_SDK_DISABLED", "false").lower() == "true":
+        return None
+    provider = TracerProvider(resource=Resource.create({"service.name": "notification", "service.namespace": "simple"}))
+    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+    trace.set_tracer_provider(provider)
+    return provider
+
+
+tracer = trace.get_tracer("notification")
 
 
 # ----------------------------------------------------------------------------
@@ -148,15 +179,25 @@ async def handle(state: State, msg: AbstractIncomingMessage) -> str:
 async def on_message(state: State, msg: AbstractIncomingMessage) -> None:
     event_type = msg.type or msg.routing_key or "unknown"
     started = time.perf_counter()
-    try:
-        result = await asyncio.wait_for(handle(state, msg), timeout=10)
-    except Exception as exc:  # noqa: BLE001 —— 任意异常都交给 RabbitMQ 重投 / 死信
-        CONSUMED.labels(event_type, "failed").inc()
-        log.warning("handler failed, nack for redelivery", extra={"fields": {"err": repr(exc), "event_id": msg.message_id}})
-        await msg.nack(requeue=True)
-        return
-    finally:
-        HANDLE_SECONDS.observe(time.perf_counter() - started)
+    # 从消息头提取上游 trace 上下文（order relay 的 producer span），开启 consumer span
+    carrier = {k: str(v) for k, v in (msg.headers or {}).items()}
+    with tracer.start_as_current_span(
+        f"process {event_type}", context=propagate.extract(carrier), kind=SpanKind.CONSUMER,
+        attributes={"messaging.system": "rabbitmq", "messaging.destination.name": QUEUE,
+                    "messaging.message.id": msg.message_id or "", "messaging.operation.type": "process"},
+    ) as span:
+        try:
+            result = await asyncio.wait_for(handle(state, msg), timeout=10)
+        except Exception as exc:  # noqa: BLE001 —— 任意异常都交给 RabbitMQ 重投 / 死信
+            CONSUMED.labels(event_type, "failed").inc()
+            span.record_exception(exc)
+            span.set_status(Status(StatusCode.ERROR, repr(exc)))
+            log.warning("handler failed, nack for redelivery", extra={"fields": {"err": repr(exc), "event_id": msg.message_id}})
+            await msg.nack(requeue=True)
+            return
+        finally:
+            HANDLE_SECONDS.observe(time.perf_counter() - started)
+        span.set_attribute("simple.result", result)
     CONSUMED.labels(event_type, result).inc()
     if (ms := (msg.headers or {}).get("x-created-at-ms")) is not None:
         LAG_SECONDS.observe(time.time() - int(ms) / 1000)
@@ -243,6 +284,7 @@ async def ops_http(state: State, stop: asyncio.Event) -> None:
 
 
 async def main() -> None:
+    provider = init_tracing()
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
 
@@ -270,6 +312,8 @@ async def main() -> None:
         tg.create_task(ops_http(state, stop))
         tg.create_task(consume(state, stop))
     await pool.close()
+    if provider is not None:
+        provider.shutdown()  # flush 剩余 span（BatchSpanProcessor）
     info("shutdown complete")
 
 
