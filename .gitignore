@@ -33,3 +33,6 @@ dist/
 # ---- 压测与诊断产物 ----
 /loadtest/results/
 /diagnostics/out/
+
+# ---- 本地生成的密钥（scripts/gen-secrets.py），绝不提交 ----
+/deploy/compose/rabbitmq/users.local.json

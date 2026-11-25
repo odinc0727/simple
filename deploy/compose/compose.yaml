@@ -9,6 +9,11 @@
 #   healthcheck：     https://docs.docker.com/reference/compose-file/services/#healthcheck
 #   depends_on 条件： https://docs.docker.com/reference/compose-file/services/#depends_on
 # 所有端口只绑定 127.0.0.1，避免暴露到局域网。
+#
+# 密钥：本文件不含任何明文密码 / 密钥。所有 ${VAR} 来自 deploy/compose/.env（被 .gitignore 忽略），
+#   由 scripts/gen-secrets.py 生成（scripts/compose-up.sh 会自动调用）。缺失时 compose 直接报错
+#   "run scripts/gen-secrets.py first"（${VAR:?msg} 语法）。说明见 docs/secrets.md
+#   变量插值：https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/
 # =============================================================================
 name: simple
 
@@ -45,7 +50,7 @@ services:
     build: ../../docker/postgres
     image: simple/postgres:19-postgis3.7-pgvector0.8.7
     environment:
-      POSTGRES_PASSWORD: postgres     # 仅本地开发
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}   # 只在数据卷首次初始化时生效
       POSTGRES_DB: simple
     command:
       - postgres
@@ -71,8 +76,18 @@ services:
     environment:
       PGHOST: postgres
       PGUSER: postgres
-      PGPASSWORD: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}
       PGDATABASE: simple
+      # 迁移完成后 migrate.sh 用这些值设置各登录角色密码（ALTER ROLE … PASSWORD）
+      DB_PASSWORD_ORDER_SVC: ${DB_PASSWORD_ORDER_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_INVENTORY_SVC: ${DB_PASSWORD_INVENTORY_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_PRICING_SVC: ${DB_PASSWORD_PRICING_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_NOTIFICATION_SVC: ${DB_PASSWORD_NOTIFICATION_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_BFF_READER: ${DB_PASSWORD_BFF_READER:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_ANALYST_RO: ${DB_PASSWORD_ANALYST_RO:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_PAYMENT_SVC: ${DB_PASSWORD_PAYMENT_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_RECOMMENDATION_SVC: ${DB_PASSWORD_RECOMMENDATION_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_ANALYTICS_SVC: ${DB_PASSWORD_ANALYTICS_SVC:?run scripts/gen-secrets.py first}
     volumes:
       - ../../db/migrations:/migrations:ro
       - ../../scripts/migrate.sh:/migrate.sh:ro
@@ -83,15 +98,17 @@ services:
     logging: *default-logging
     image: rabbitmq:4.4.1-management
     hostname: rabbitmq          # RabbitMQ 节点名依赖 hostname，固定后数据卷可复用
-    # 用户、交换机、备用交换机策略来自 definitions.json（见 rabbitmq/rabbitmq.conf 注释）
+    # 启动时导入 /etc/rabbitmq/definitions.d 目录：definitions.json（交换机 / 策略，提交到仓库）
+    #   + users.local.json（用户与权限，scripts/gen-secrets.py 从 .env 渲染，不提交）。见 rabbitmq/rabbitmq.conf
     ports:
       - "127.0.0.1:5672:5672"     # AMQP
-      - "127.0.0.1:15672:15672"   # 管理界面 http://localhost:15672 （simple/simple）
+      - "127.0.0.1:15672:15672"   # 管理界面 http://localhost:15672 （用户 simple，密码见 .env 的 RABBITMQ_PASSWORD）
       - "127.0.0.1:15692:15692"   # Prometheus 指标 /metrics
     volumes:
       - rabbitdata:/var/lib/rabbitmq
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-simple.conf:ro
-      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.d/10-topology.json:ro
+      - ./rabbitmq/users.local.json:/etc/rabbitmq/definitions.d/20-users.json:ro
     healthcheck:
       # https://www.rabbitmq.com/docs/monitoring#health-checks
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
@@ -175,7 +192,7 @@ services:
     command: ["--port=8004", "--pg_pool_size=4"]
     environment:
       <<: *otel-http-env
-      DATABASE_URL: postgresql://recommendation_svc:recommendation_svc@postgres:5432/simple?application_name=recommendation
+      DATABASE_URL: postgresql://recommendation_svc:${DB_PASSWORD_RECOMMENDATION_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=recommendation
     ports: ["127.0.0.1:8004:8004"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -197,9 +214,11 @@ services:
     restart: unless-stopped
     environment:
       <<: *otel-http-env
-      DATABASE_URL: postgresql://payment_svc:payment_svc@postgres:5432/simple?application_name=payment-adapter
+      DATABASE_URL: postgresql://payment_svc:${DB_PASSWORD_PAYMENT_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=payment-adapter
       AMQP_HOST: rabbitmq
-      PAYMENT_HMAC_SECRET: dev-only-secret     # 仅开发；生产用 Secret 注入
+      AMQP_USER: ${RABBITMQ_USER:?run scripts/gen-secrets.py first}
+      AMQP_PASS: ${RABBITMQ_PASSWORD:?run scripts/gen-secrets.py first}
+      PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:?run scripts/gen-secrets.py first}
     ports: ["127.0.0.1:8085:8080"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -224,8 +243,8 @@ services:
     restart: unless-stopped
     environment:
       <<: [*go-env, *otel-env]
-      DATABASE_URL: postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30
-      AMQP_URL: amqp://simple:simple@rabbitmq:5672/
+      DATABASE_URL: postgres://inventory_svc:${DB_PASSWORD_INVENTORY_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=inventory&pool_max_conns=30
+      AMQP_URL: amqp://${RABBITMQ_USER:?run scripts/gen-secrets.py first}:${RABBITMQ_PASSWORD:?run scripts/gen-secrets.py first}@rabbitmq:5672/
       EXPIRY_INTERVAL: 30s
     ports: ["127.0.0.1:8082:8080", "127.0.0.1:9092:9090"]
     depends_on:
@@ -248,8 +267,8 @@ services:
     restart: unless-stopped
     environment:
       <<: [*go-env, *otel-env]
-      DATABASE_URL: postgres://order_svc:order_svc@postgres:5432/simple?application_name=order&pool_max_conns=40
-      AMQP_URL: amqp://simple:simple@rabbitmq:5672/
+      DATABASE_URL: postgres://order_svc:${DB_PASSWORD_ORDER_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=order&pool_max_conns=40
+      AMQP_URL: amqp://${RABBITMQ_USER:?run scripts/gen-secrets.py first}:${RABBITMQ_PASSWORD:?run scripts/gen-secrets.py first}@rabbitmq:5672/
       INVENTORY_ADDR: dns:///inventory:9090
       PRICING_ADDR: dns:///pricing:8001
       RISK_ADDR: dns:///risk:8003
@@ -285,8 +304,8 @@ services:
     cap_add: [SYS_PTRACE]          # py-spy dump 需要附加到进程
     environment:
       <<: *otel-env
-      DATABASE_URL: postgresql://notification_svc:notification_svc@postgres:5432/simple?application_name=notification
-      AMQP_URL: amqp://simple:simple@rabbitmq:5672/
+      DATABASE_URL: postgresql://notification_svc:${DB_PASSWORD_NOTIFICATION_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=notification
+      AMQP_URL: amqp://${RABBITMQ_USER:?run scripts/gen-secrets.py first}:${RABBITMQ_PASSWORD:?run scripts/gen-secrets.py first}@rabbitmq:5672/
     ports: ["127.0.0.1:8083:8080"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -361,7 +380,7 @@ services:
     restart: unless-stopped
     environment:
       <<: [*go-env, *otel-env]
-      DATABASE_URL: postgres://analytics_svc:analytics_svc@postgres:5432/simple?application_name=analytics
+      DATABASE_URL: postgres://analytics_svc:${DB_PASSWORD_ANALYTICS_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=analytics
       KAFKA_BROKERS: kafka:9092
     ports: ["127.0.0.1:8086:8080"]
     depends_on:
@@ -385,12 +404,12 @@ services:
     image: simple/bff:dev
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://bff_reader:bff_reader@postgres:5432/simple?application_name=bff
+      DATABASE_URL: postgresql://bff_reader:${DB_PASSWORD_BFF_READER:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=bff
       ORDER_ADDR: dns:///order:9090
       RECOMMENDATION_ADDR: dns:///recommendation:8004
       PAYMENT_SIMULATOR: "true"                 # 仅演示环境
       PAYMENT_ADAPTER_URL: http://payment-adapter:8080
-      PAYMENT_HMAC_SECRET: dev-only-secret
+      PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:?run scripts/gen-secrets.py first}
       <<: *otel-env
     ports: ["127.0.0.1:4000:4000"]
     depends_on:
@@ -427,7 +446,7 @@ services:
   # ---------------------------------------------------------------------------
   # 可观测性（按需启用：--profile obs）
   #   Prometheus http://localhost:9090  （Alerts 页查看告警规则）
-  #   Grafana    http://localhost:3000  （admin/admin，看板 “simple 总览”）
+  #   Grafana    http://localhost:3000  （admin / .env 中的 GRAFANA_ADMIN_PASSWORD；匿名只读可直接看板 “simple 总览”）
   # ---------------------------------------------------------------------------
   prometheus:
     logging: *default-logging
@@ -446,7 +465,11 @@ services:
     image: grafana/grafana:13.3.2
     profiles: ["obs"]
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: admin   # 仅本地
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run scripts/gen-secrets.py first}
+      # 匿名只读（Viewer）：看板与数据源查询（Explore / datasource proxy）无需登录，与 K8S 一致；仅本地
+      #   https://grafana.com/docs/grafana/latest/setup-grafana/configure-security/configure-authentication/anonymous-auth/
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
@@ -458,7 +481,7 @@ services:
     image: prometheuscommunity/postgres-exporter:v0.21.1
     profiles: ["obs"]
     environment:
-      DATA_SOURCE_NAME: postgresql://postgres:postgres@postgres:5432/simple?sslmode=disable
+      DATA_SOURCE_NAME: postgresql://postgres:${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}@postgres:5432/simple?sslmode=disable
 
   # ---------------------------------------------------------------------------
   # 链路与日志（--profile obs）

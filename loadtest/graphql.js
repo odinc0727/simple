@@ -17,7 +17,8 @@ import { check } from 'k6';
 import { Counter } from 'k6/metrics';
 
 const BASE = __ENV.BASE_URL || 'http://apisix.gateway:9080';
-const KEY = __ENV.LOADTEST_KEY === undefined ? 'loadtest-dev-only-key' : __ENV.LOADTEST_KEY;
+// 没有默认值（仓库里不放密钥）：K8S Job 从 Secret 注入；compose 直接压 bff 时不需要（不经 APISIX）
+const KEY = __ENV.LOADTEST_KEY || '';
 const PRODUCTS = [
   '019abb00-0000-7000-8000-000000000101', '019abb00-0000-7000-8000-000000000102',
   '019abb00-0000-7000-8000-000000000104', '019abb00-0000-7000-8000-000000000105',

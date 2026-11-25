@@ -18,6 +18,9 @@ ALICE=019abb00-0000-7000-8000-000000000001
 KB=019abb00-0000-7000-8000-000000000101
 MS=019abb00-0000-7000-8000-000000000102
 psql() { "${C[@]}" exec -T postgres psql -U postgres -d simple -tAc "$1"; }
+# 从 deploy/compose/.env（scripts/gen-secrets.py 生成）读取一个值；同名环境变量优先
+envval() { local v="${!1:-}"; [[ -n "$v" ]] && { echo "$v"; return; }; sed -n "s/^$1=//p" "$ROOT/deploy/compose/.env" 2>/dev/null; }
+RMQ_USER="$(envval RABBITMQ_USER)"; RMQ_PASS="$(envval RABBITMQ_PASSWORD)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 key="smoke-$(date +%s%N)"
@@ -47,9 +50,9 @@ echo "   reservations: $(psql "SELECT string_agg(w.code || ':' || r.quantity || 
 
 echo "4) inbox 幂等：重复投递同一事件 → 不应重复生效"
 eid=$(psql "SELECT id FROM order_svc.outbox WHERE aggregate_id = '$oid'")
-"${C[@]}" exec -T rabbitmq rabbitmqadmin -u simple -p simple publish exchange=simple.events routing_key=order.created \
+"${C[@]}" exec -T rabbitmq rabbitmqadmin -u "$RMQ_USER" -p "$RMQ_PASS" publish exchange=simple.events routing_key=order.created \
    properties="{\"message_id\":\"$eid\",\"type\":\"order.created\"}" payload="{\"order_id\":\"$oid\"}" >/dev/null 2>&1 \
-   || "${C[@]}" exec -T rabbitmq rabbitmqadmin --username simple --password simple publish message --exchange simple.events --routing-key order.created \
+   || "${C[@]}" exec -T rabbitmq rabbitmqadmin --username "$RMQ_USER" --password "$RMQ_PASS" publish message --exchange simple.events --routing-key order.created \
         --payload "{\"order_id\":\"$oid\"}" --properties "{\"message_id\":\"$eid\",\"type\":\"order.created\"}" >/dev/null
 sleep 1
 n=$(psql "SELECT count(*) FROM inventory_svc.inbox WHERE event_id = '$eid'")
@@ -66,7 +69,8 @@ echo "   → $code"
 [[ "$code" == "409" ]] || fail "expected 409, got $code"
 
 PAY="${PAYMENT_URL:-http://localhost:8085}"
-SECRET="${PAYMENT_HMAC_SECRET:-dev-only-secret}"
+SECRET="$(envval PAYMENT_HMAC_SECRET)"
+[[ -n "$SECRET" ]] || fail "PAYMENT_HMAC_SECRET not found (run scripts/gen-secrets.py)"
 BOB=019abb00-0000-7000-8000-000000000002
 # 计算 HMAC-SHA256(body) 并回调 payment-adapter；输出 HTTP 状态码
 pay() {
