@@ -13,7 +13,7 @@
 import { createServer } from 'node:http';
 import { createYoga, createSchema } from 'graphql-yoga';
 import { usePrometheus } from '@graphql-yoga/plugin-prometheus';
-import { collectDefaultMetrics, register } from 'prom-client';
+import { collectDefaultMetrics, register } from '@prometheus-io/client';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { closeAll } from './grpc.js';

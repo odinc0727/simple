@@ -7,7 +7,7 @@
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
-import { Counter } from 'prom-client';
+import { Counter } from '@prometheus-io/client';
 import { config } from './config.js';
 import { query, withCustomer } from './db.js';
 import { grpc, orderClient, recommendationClient, unary, type OrderMsg, type SimilarMsg } from './grpc.js';
