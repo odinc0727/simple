@@ -1,0 +1,55 @@
+# =============================================================================
+# brpc_service.cmake —— C++ bRPC 服务公共构建逻辑
+# =============================================================================
+# 提供函数 add_brpc_service(<target> SOURCES ... PROTOS ...)：
+#   1. 用 protoc 把 PROTOS（相对 ${SIMPLE_PROTO_ROOT}）生成 C++ 代码
+#   2. 编译可执行文件，使用 C++26（GCC 16：-std=c++26）
+#   3. 静态链接 bRPC 及其依赖
+#
+# 参考：
+#   CMake FindProtobuf / protobuf_generate：https://cmake.org/cmake/help/latest/module/FindProtobuf.html
+#   bRPC 依赖说明：https://github.com/apache/brpc/blob/master/docs/cn/getting_started.md
+#   CXX_STANDARD 26：https://cmake.org/cmake/help/latest/prop_tgt/CXX_STANDARD.html
+# =============================================================================
+find_package(Protobuf REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
+find_library(BRPC_LIB    NAMES libbrpc.a brpc REQUIRED)
+find_library(GFLAGS_LIB  NAMES gflags REQUIRED)
+find_library(LEVELDB_LIB NAMES leveldb REQUIRED)
+find_path(BRPC_INCLUDE_DIR NAMES brpc/server.h REQUIRED)
+
+set(SIMPLE_PROTO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../proto" CACHE PATH "proto 根目录")
+
+function(add_brpc_service target)
+    cmake_parse_arguments(ARG "" "" "SOURCES;PROTOS" ${ARGN})
+    set(gen_dir "${CMAKE_CURRENT_BINARY_DIR}/gen")
+    file(MAKE_DIRECTORY "${gen_dir}")
+    set(gen_srcs)
+    foreach(p IN LISTS ARG_PROTOS)
+        string(REGEX REPLACE "\\.proto$" "" base "${p}")
+        set(cc "${gen_dir}/${base}.pb.cc")
+        set(h  "${gen_dir}/${base}.pb.h")
+        add_custom_command(
+            OUTPUT "${cc}" "${h}"
+            COMMAND protobuf::protoc --proto_path=${SIMPLE_PROTO_ROOT} --cpp_out=${gen_dir} ${SIMPLE_PROTO_ROOT}/${p}
+            DEPENDS "${SIMPLE_PROTO_ROOT}/${p}"
+            COMMENT "protoc ${p}")
+        list(APPEND gen_srcs "${cc}")
+    endforeach()
+
+    add_executable(${target} ${ARG_SOURCES} ${gen_srcs})
+    set_target_properties(${target} PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_include_directories(${target} PRIVATE "${gen_dir}" "${BRPC_INCLUDE_DIR}")
+    # -fno-omit-frame-pointer：保证 gdb / eu-stack / perf 线程转储与火焰图栈完整
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter -fno-omit-frame-pointer)
+    # bRPC 静态库需要 --whole-archive 之外的依赖顺序：brpc → gflags/protobuf/leveldb → ssl/crypto → z/dl/rt
+    # GCC 16 的 libstdc++ 比运行镜像 debian:trixie-slim 自带的新（GLIBCXX_3.4.35+），
+    # 因此静态链接 libstdc++/libgcc，运行镜像无需安装新版 GCC 运行库。
+    # https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html
+    target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+    target_link_libraries(${target} PRIVATE
+        ${BRPC_LIB} ${GFLAGS_LIB} protobuf::libprotobuf ${LEVELDB_LIB}
+        OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB Threads::Threads dl rt)
+endfunction()
