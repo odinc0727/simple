@@ -11,7 +11,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --enable-source-maps --import ./dist/telemetry.js dist/index.js",
-    "dev": "tsx watch src/index.ts"
+    "dev": "tsx watch src/index.ts",
+    "test": "node --test test/"
   },
   "dependencies": {
     "@graphql-yoga/plugin-prometheus": "7.1.1",
