@@ -308,7 +308,7 @@ async def main() -> None:
             break
         except Exception as exc:  # noqa: BLE001
             log.warning("postgres not ready", extra={"fields": {"attempt": attempt, "err": repr(exc)}})
-            await candidate.close()
+            await candidate.close(timeout=0.5)  # 释放失败的池，最多等 0.5s，不拖慢下一次重试
             await asyncio.sleep(min(2 ** attempt * 0.2, 5))
     if pool is None:
         raise SystemExit("postgres not reachable after 30 attempts")
