@@ -42,6 +42,8 @@
 #include <bvar/bvar.h>
 #include <gflags/gflags.h>
 
+#include "simple_otel.h"   // OpenTelemetry SERVER/CLIENT span（libs/cpp/simple_otel）
+
 #include "simple/promotion/v1/promotion.pb.h"
 
 DEFINE_int32(port, 8002, "监听端口（业务 RPC 与内置 HTTP 服务共用）");
@@ -93,6 +95,7 @@ public:
         // ClosureGuard 保证无论从哪里 return 都会调用 done->Run() 发送响应
         brpc::ClosureGuard done_guard(done);
         auto* cntl = static_cast<brpc::Controller*>(cntl_base);
+        simple_otel::ServerSpan span(cntl);   // 先于 done_guard 析构：span 结束后才发送响应
 
         if (FLAGS_extra_latency_ms > 0) {
             bthread_usleep(static_cast<uint64_t>(FLAGS_extra_latency_ms) * 1000);  // 只挂起 bthread，不阻塞 worker 线程
@@ -128,6 +131,7 @@ public:
 
 int main(int argc, char* argv[]) {
     gflags::ParseCommandLineFlags(&argc, &argv, true);
+    simple_otel::Init("promotion");
 
     brpc::Server server;
     PromotionServiceImpl service;
@@ -146,5 +150,6 @@ int main(int argc, char* argv[]) {
     }
     LOG(INFO) << std::format("promotion listening on :{} (baidu_std / http / h2 on the same port)", FLAGS_port);
     server.RunUntilAskedToQuit();   // 阻塞直到 SIGINT/SIGTERM，然后 Stop + Join 优雅退出
+    simple_otel::Shutdown();   // flush 剩余 span
     return 0;
 }

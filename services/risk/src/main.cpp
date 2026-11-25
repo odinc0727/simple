@@ -31,6 +31,8 @@
 #include <bvar/bvar.h>
 #include <gflags/gflags.h>
 
+#include "simple_otel.h"   // OpenTelemetry SERVER/CLIENT span（libs/cpp/simple_otel）
+
 #include "simple/risk/v1/risk.pb.h"
 
 DEFINE_int32(port, 8003, "监听端口（baidu_std / HTTP / h2-gRPC 共用）");
@@ -79,6 +81,7 @@ public:
                 pb::AssessResponse* resp, google::protobuf::Closure* done) override {
         brpc::ClosureGuard done_guard(done);
         auto* cntl = static_cast<brpc::Controller*>(cntl_base);
+        simple_otel::ServerSpan span(cntl);   // 先于 done_guard 析构：span 结束后才发送响应
         if (req->customer_id().empty() || req->total_cents() < 0) {
             cntl->SetFailed(brpc::EREQUEST, "customer_id required and total_cents must be >= 0");
             return;
@@ -123,6 +126,7 @@ private:
 
 int main(int argc, char* argv[]) {
     gflags::ParseCommandLineFlags(&argc, &argv, true);
+    simple_otel::Init("risk");
     brpc::Server server;
     RiskServiceImpl service;
     if (server.AddService(&service, brpc::SERVER_DOESNT_OWN_SERVICE) != 0) {
@@ -137,5 +141,6 @@ int main(int argc, char* argv[]) {
     }
     LOG(INFO) << std::format("risk listening on :{}", FLAGS_port);
     server.RunUntilAskedToQuit();
+    simple_otel::Shutdown();   // flush 剩余 span
     return 0;
 }

@@ -28,6 +28,8 @@
 #include <butil/logging.h>
 #include <bvar/bvar.h>
 #include <gflags/gflags.h>
+
+#include "simple_otel.h"   // OpenTelemetry SERVER/CLIENT span（libs/cpp/simple_otel）
 #include <libpq-fe.h>
 
 #include "simple/recommendation/v1/recommendation.pb.h"
@@ -107,6 +109,7 @@ public:
                  pb::SimilarResponse* resp, google::protobuf::Closure* done) override {
         brpc::ClosureGuard done_guard(done);
         auto* cntl = static_cast<brpc::Controller*>(cntl_base);
+        simple_otel::ServerSpan span(cntl);   // 先于 done_guard 析构：span 结束后才发送响应
         g_queries << 1;
         const int limit = req->limit() <= 0 ? 5 : std::min(req->limit(), 20);
         const std::string limit_s = std::to_string(limit);
@@ -148,6 +151,7 @@ private:
 
 int main(int argc, char* argv[]) {
     gflags::ParseCommandLineFlags(&argc, &argv, true);
+    simple_otel::Init("recommendation");
     std::string dsn = FLAGS_pg_dsn;
     if (dsn.empty()) {
         const char* env = std::getenv("DATABASE_URL");
@@ -169,5 +173,6 @@ int main(int argc, char* argv[]) {
     }
     LOG(INFO) << std::format("recommendation listening on :{}, pg_pool_size={}", FLAGS_port, FLAGS_pg_pool_size);
     server.RunUntilAskedToQuit();
+    simple_otel::Shutdown();   // flush 剩余 span
     return 0;
 }

@@ -35,6 +35,8 @@
 #include <bvar/bvar.h>
 #include <gflags/gflags.h>
 
+#include "simple_otel.h"   // OpenTelemetry SERVER/CLIENT span（libs/cpp/simple_otel）
+
 #include "simple/pricing/v1/pricing.pb.h"
 #include "simple/promotion/v1/promotion.pb.h"
 
@@ -63,6 +65,7 @@ public:
                pricing::QuoteResponse* resp, google::protobuf::Closure* done) override {
         brpc::ClosureGuard done_guard(done);
         auto* cntl = static_cast<brpc::Controller*>(cntl_base);
+        simple_otel::ServerSpan span(cntl);   // 先于 done_guard 析构：span 结束后才发送响应
         g_quotes << 1;
 
         if (req->items_size() == 0) {
@@ -95,7 +98,11 @@ public:
         promo::ApplyResponse presp;
         brpc::Controller pcntl;
         pcntl.set_log_id(cntl->log_id());   // 透传 log_id，便于跨服务串联日志
-        promotion_stub_.Apply(&pcntl, &preq, &presp, nullptr);
+        {
+            // CLIENT span，并经 baidu_std user fields 把 traceparent 传给 promotion
+            simple_otel::ClientSpan cspan(span, "simple.promotion.v1.PromotionService/Apply", &pcntl);
+            promotion_stub_.Apply(&pcntl, &preq, &presp, nullptr);
+        }
         g_promotion_latency << pcntl.latency_us();
 
         int64_t discount = 0;
@@ -103,7 +110,7 @@ public:
             // 降级：促销不可用时按原价，不影响下单主流程
             g_degraded << 1;
             resp->set_promotion_degraded(true);
-            LOG(WARNING) << std::format("promotion degraded: code={} text={}", pcntl.ErrorCode(), pcntl.ErrorText());
+            LOG(WARNING) << std::format("promotion degraded: code={} text={} trace_id={}", pcntl.ErrorCode(), pcntl.ErrorText(), span.trace_id());
         } else {
             discount = std::min(presp.discount_cents(), resp->subtotal_cents());
             for (const auto& rule : presp.applied_rules()) resp->add_applied_rules(rule);
@@ -120,6 +127,7 @@ private:
 
 int main(int argc, char* argv[]) {
     gflags::ParseCommandLineFlags(&argc, &argv, true);
+    simple_otel::Init("pricing");
 
     // ---- 下游 promotion 的 Channel：baidu_std 协议 + 超时 + 重试 + 熔断 ----
     brpc::ChannelOptions copts;
@@ -149,5 +157,6 @@ int main(int argc, char* argv[]) {
     }
     LOG(INFO) << std::format("pricing listening on :{}, promotion={}", FLAGS_port, FLAGS_promotion_addr);
     server.RunUntilAskedToQuit();
+    simple_otel::Shutdown();   // flush 剩余 span
     return 0;
 }

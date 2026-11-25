@@ -5,6 +5,7 @@
 #   1. 用 protoc 把 PROTOS（相对 ${SIMPLE_PROTO_ROOT}）生成 C++ 代码
 #   2. 编译可执行文件，使用 C++26（-std=c++26）
 #   3. 静态链接 bRPC 及其依赖；LIBS 为额外依赖（例如 recommendation 的 libpq：PostgreSQL::PostgreSQL）
+#   4. 链接共用的链路追踪封装 libs/cpp/simple_otel（opentelemetry-cpp 1.30，OTLP/HTTP 导出）
 #
 # 参考：
 #   CMake FindProtobuf / protobuf_generate：https://cmake.org/cmake/help/latest/module/FindProtobuf.html
@@ -19,6 +20,10 @@ find_library(BRPC_LIB    NAMES libbrpc.a brpc REQUIRED)
 find_library(GFLAGS_LIB  NAMES gflags REQUIRED)
 find_library(LEVELDB_LIB NAMES leveldb REQUIRED)
 find_path(BRPC_INCLUDE_DIR NAMES brpc/server.h REQUIRED)
+# opentelemetry-cpp 由 docker/brpc-otel-base 安装（CMake 包名 opentelemetry-cpp）
+#   https://github.com/open-telemetry/opentelemetry-cpp/blob/main/INSTALL.md#incorporating-into-an-existing-cmake-project
+find_package(opentelemetry-cpp CONFIG REQUIRED)
+set(SIMPLE_OTEL_DIR "${CMAKE_CURRENT_LIST_DIR}/../libs/cpp/simple_otel" CACHE PATH "simple_otel 目录")
 
 set(SIMPLE_PROTO_ROOT "${CMAKE_CURRENT_LIST_DIR}/../proto" CACHE PATH "proto 根目录")
 
@@ -39,9 +44,9 @@ function(add_brpc_service target)
         list(APPEND gen_srcs "${cc}")
     endforeach()
 
-    add_executable(${target} ${ARG_SOURCES} ${gen_srcs})
+    add_executable(${target} ${ARG_SOURCES} ${gen_srcs} "${SIMPLE_OTEL_DIR}/simple_otel.cpp")
     set_target_properties(${target} PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-    target_include_directories(${target} PRIVATE "${gen_dir}" "${BRPC_INCLUDE_DIR}")
+    target_include_directories(${target} PRIVATE "${gen_dir}" "${BRPC_INCLUDE_DIR}" "${SIMPLE_OTEL_DIR}")
     # -fno-omit-frame-pointer：保证 gdb / eu-stack / perf 线程转储与火焰图栈完整
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter -fno-omit-frame-pointer)
     # bRPC 静态库需要 --whole-archive 之外的依赖顺序：brpc → gflags/protobuf/leveldb → ssl/crypto → z/dl/rt
@@ -51,5 +56,6 @@ function(add_brpc_service target)
     target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
     target_link_libraries(${target} PRIVATE
         ${BRPC_LIB} ${GFLAGS_LIB} protobuf::libprotobuf ${LEVELDB_LIB}
+        opentelemetry-cpp::trace opentelemetry-cpp::otlp_http_exporter
         OpenSSL::SSL OpenSSL::Crypto ZLIB::ZLIB Threads::Threads dl rt ${ARG_LIBS})
 endfunction()
