@@ -11,7 +11,7 @@
 #   TEMPO_URL    默认 http://localhost:3200
 #   LOKI_URL     默认 http://localhost:3100
 #   EXPECT       逗号分隔的必须出现的 service.name（默认 bff,order,inventory,notification,pricing,promotion,risk,
-#                recommendation,payment-adapter）
+#                recommendation,payment-adapter,analytics；k8s 未部署 Kafka/analytics 时去掉 analytics）
 # 规范：W3C Trace Context https://www.w3.org/TR/trace-context/
 #       Tempo API https://grafana.com/docs/tempo/latest/api_docs/
 #       Loki API  https://grafana.com/docs/loki/latest/reference/loki-http-api/
@@ -20,7 +20,7 @@ set -euo pipefail
 G="${GRAPHQL_URL:-http://localhost:4000/graphql}"
 TEMPO="${TEMPO_URL:-http://localhost:3200}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
-EXPECT="${EXPECT:-bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter}"
+EXPECT="${EXPECT:-bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter,analytics}"
 ALICE=019abb00-0000-7000-8000-000000000001
 TID=$(python3 -c 'import secrets;print(secrets.token_hex(16))')
 SID=$(python3 -c 'import secrets;print(secrets.token_hex(8))')

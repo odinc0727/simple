@@ -11,6 +11,12 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: "outbox 最老待投递消息已等待 {{ $value }}s（RabbitMQ 不可用或 relay 卡住？）"
+      - alert: OutboxKafkaBacklog
+        expr: outbox_kafka_oldest_pending_age_seconds > 120
+        for: 2m
+        labels: { severity: warning }   # 旁路：不影响下单，告警级别低于 OutboxBacklog
+        annotations:
+          summary: "订单事件 {{ $value }}s 未写入 Kafka（Kafka 不可用？）；outbox 行在此期间无法归档"
       - alert: OutboxDeadMessages
         expr: outbox_messages{status="dead"} > 0
         labels: { severity: critical }
