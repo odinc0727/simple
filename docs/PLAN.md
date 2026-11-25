@@ -161,8 +161,11 @@ simple/
 | M7 | 故障演练手册：限流、熔断、降级、补偿、线程转储 | README 中步骤可重复执行 |
 | M8 | 引入 Kafka（+ Debezium CDC 可选） | 事件双写或迁移方案文档 + 演示 |
 
+进度（2026-11-26）：M1–M7 ✅；M8 ✅（compose）——同一 outbox 两个投递游标（RabbitMQ 主链路 + Kafka 分析旁路），
+analytics 消费者，取舍与演练见 [docs/kafka.md](kafka.md)；运维手册见 [docs/runbooks/](runbooks/README.md)。
+
 ## 10. 后续可完善
-- Kafka + Debezium CDC 替代轮询 outbox；Schema Registry
+- K8S 部署 Kafka（Strimzi）与 analytics；Kafka broker 指标；Debezium CDC（整库变更）；Schema Registry
 - outbox/inbox 对账 API 与自动重放工具
 - 多租户（`tenant_id` + RLS）
 - APISIX JWT 鉴权、金丝雀发布；Istio 流量镜像

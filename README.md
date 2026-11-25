@@ -1,11 +1,13 @@
 # simple —— 多语言电商订单微服务示例
 
 Go · C++26（Apache bRPC）· C23 · Python · Node.js/TypeScript（GraphQL BFF）· React
-PostgreSQL 19（UUIDv7 / PostGIS / pgvector / 分区 / RLS）· RabbitMQ（Transactional Outbox + Inbox）
+PostgreSQL 19（UUIDv7 / PostGIS / pgvector / 分区 / RLS）· RabbitMQ（Transactional Outbox + Inbox，主链路）· Kafka 4.4 KRaft（分析旁路）
 Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Grafana / OpenTelemetry / Loki
 
 - 总体设计与路线图：[docs/PLAN.md](docs/PLAN.md)
 - 版本清单与来源：[docs/VERSIONS.md](docs/VERSIONS.md)
+- 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测）
+- Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
 - 当前进度：见 PLAN.md §9 里程碑；本 README 只记录**已实现且已验证**的内容
 
 ## 宿主机要求
@@ -17,8 +19,9 @@ Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Gr
 ## 快速开始
 
 ```bash
-# 1) 构建 bRPC 基础镜像（首次约 3–5 分钟）
+# 1) 构建 bRPC 基础镜像（首次约 3–5 分钟）+ 叠加 opentelemetry-cpp 1.30.0（C++ 服务 server span）
 docker build -t simple/brpc-base:1.18.0 docker/brpc-base
+docker build -t simple/brpc-otel-base:1.18.0-otel1.30.0 docker/brpc-otel-base
 
 # 2) 启动全部服务（含数据库迁移）
 docker compose -f deploy/compose/compose.yaml up -d --build
@@ -35,7 +38,10 @@ WEB_URL=http://localhost:8088 npm --prefix services/web ci && npm --prefix servi
 
 # 5) 可观测性（Prometheus :9090，Grafana :3000 admin/admin，看板“simple 总览”；
 #    OTel Collector :4317/:4318 → Tempo :3200（链路）/ Loki :3100（日志，按 trace_id 关联））
+#    建议先于业务服务启动：box 环境中 collector 不存在时 DNS 会解析到出口代理的虚拟 IP，
+#    gRPC 导出器会一直连在错误地址上（导出 500），启动 obs 后需 restart order/inventory/notification/bff
 docker compose -f deploy/compose/compose.yaml --profile obs up -d
+scripts/verify-tracing.sh   # 一次下单+支付，断言 10 个服务（含 C/C++、analytics）都在同一 trace 中有 span
 
 # 6) 压测（k6 容器）
 docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e RATE=100 -e DURATION=30s /scripts/order.js
@@ -58,6 +64,8 @@ scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/grap
 | risk | C++26 / bRPC | 8003 | 规则风控（大额/高频拒单），order 下单前同步调用 |
 | recommendation | C++26 / bRPC | 8004 | 相似商品（pgvector HNSW 余弦距离） |
 | payment-adapter | C23 | 8085→8080 | 支付回调 `POST /v1/payments/callback`（HMAC 验签、幂等）+ outbox relay → RabbitMQ |
+| analytics | Go 1.27 | 8086→8080 | Kafka 消费组：订单事件按天聚合（`analytics_svc`），event_id 去重 |
+| kafka | Kafka 4.4.0（KRaft） | 29092（box 调试） | 主题 `simple.order-events`（6 分区，key=订单 id）；order 的 Kafka relay 从 outbox 投递 |
 | bff | Node.js 26 / TypeScript 7 | 4000 | GraphQL（graphql-yoga），`x-customer-id` 身份 + RLS，推荐失败降级为空列表 |
 | web | React 19 / Vite 8（nginx） | 8088→8080 | 下单、订单时间线、任务状态（outbox/inbox） |
 | otel-collector / tempo / loki / grafana | — | 4317·4318 / 3200 / 3100 / 3000 | `obs` profile：链路、日志、看板 |
@@ -125,10 +133,10 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 | M2 order + inventory(Go) + pricing/promotion(C++ bRPC) + outbox→RabbitMQ | ✅ 已完成并验证（`scripts/smoke.sh`、k6 500 单/秒 20s 无错误） |
 | M3 notification(Python)、payment-adapter(C)、risk/recommendation(C++) | ✅ 已完成并验证（`scripts/smoke.sh` 步骤 1–10） |
 | M4 BFF(Node/TS GraphQL) + web(React) | ✅ 已完成并验证（`scripts/smoke-graphql.sh`、浏览器 e2e） |
-| M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志（trace_id 关联）已验证；C/C++ 服务暂无 OTel SDK |
-| M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测、重试、超时（见 deploy/k8s/README.md，含未验证项） |
-| M7 故障演练手册 | 🔶 应用层降级（本文）+ 网关/网格演练（deploy/k8s/README.md）；补偿与线程转储手册待整理 |
-| M8 Kafka | ⏳ 未开始 |
+| M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志；C++（opentelemetry-cpp 1.30.0）与 C（手写 W3C + OTLP/HTTP JSON）服务均有 server span；compose 与 kind 均验证 |
+| M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测（含 consecutiveGatewayErrors）、连接池溢出、重试、超时；集群内 Collector/Tempo/Loki/Grafana |
+| M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者） |
+| M8 Kafka | ✅ compose：Kafka 4.4.0 KRaft + outbox Kafka relay + analytics 消费者，已验证回填 / 故障隔离 / 回放幂等 / 链路（[docs/kafka.md](docs/kafka.md)）；K8S 未部署 Kafka |
 
 ## 目录
 

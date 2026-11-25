@@ -8,14 +8,16 @@
 
 | 目录 | 内容 | 官方文档 |
 |---|---|---|
-| `kind/cluster.yaml` | 单节点集群；kube-proxy **nftables** 模式；端口映射 18080→APISIX(30080)、19090→Prometheus(30090) | https://kind.sigs.k8s.io/docs/user/configuration/ |
+| `kind/cluster.yaml` | 单节点集群；kube-proxy **nftables** 模式；端口映射 18080→APISIX(30080)、19090→Prometheus(30090)、13000→Grafana(30300) | https://kind.sigs.k8s.io/docs/user/configuration/ |
 | `istio/istio-operator.yaml` | istioctl 安装：minimal（仅 istiod）、JSON 访问日志、指标合并、原生 sidecar、**原生 nftables**、proxyStatsMatcher | https://istio.io/latest/docs/setup/install/istioctl/ |
 | `prometheus/values.yaml` | prometheus-community/prometheus chart 值（按注解抓取 + 抓取 Istio 合并指标） | https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus |
 | `base/` | 命名空间（`simple` 开启 sidecar 注入）、PostgreSQL/RabbitMQ 单实例 StatefulSet、迁移 Job、10 个应用 | https://kubectl.docs.kubernetes.io/references/kustomize/ |
 | `mesh/` | PeerAuthentication（STRICT mTLS）、DestinationRule（连接池 + 异常检测）、VirtualService（超时 + 重试） | https://istio.io/latest/docs/reference/config/networking/ |
-| `gateway/` | APISIX 3.21 standalone（YAML 配置，无 etcd）：limit-req / limit-count / limit-conn / api-breaker / prometheus / request-id | https://apisix.apache.org/docs/apisix/deployment-modes/#standalone |
-| `overlays/kind/` | 汇总以上三者 | |
-| `demos/` | 故障演练清单：`pricing-faulty.yaml`（异常检测）、`pricing-slow.yaml`（超时） | |
+| `gateway/` | APISIX 3.21 standalone（YAML 配置，无 etcd）：limit-req / limit-count / limit-conn / api-breaker / prometheus / request-id / **opentelemetry**；压测专用路由 `graphql-loadtest`（key-auth 消费者 `loadtest`，按消费者计数） | https://apisix.apache.org/docs/apisix/deployment-modes/#standalone |
+| `observability/` | 命名空间 `observability`（不注入 sidecar）：OTel Collector DaemonSet（OTLP + 采集 `/var/log/pods`）、Tempo、Loki、Grafana（预置数据源与“simple 总览”看板，复用 compose 配置） | https://opentelemetry.io/docs/collector/ |
+| `loadtest/` | 集群内 k6 Job（不注入 sidecar），经 APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
+| `overlays/kind/` | 汇总 base / mesh / gateway / observability，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
+| `demos/` | 故障演练清单：`pricing-faulty.yaml`（异常检测）、`pricing-slow.yaml`（超时）、`promotion-dead.yaml`（TCP consecutiveGatewayErrors）、`recommendation-tight-pool.yaml`（连接池溢出） | |
 
 为什么是这些选择：
 - **kube-proxy nftables + Istio nativeNftables**：开发机内核未编译 `xt_statistic` / `xt_owner`（`CONFIG_NETFILTER_XT_MATCH_OWNER is not set`），
@@ -24,7 +26,9 @@
 - **Istio 用 istioctl 而非 Helm**：核实时官方 Helm 仓库尚无 1.32.0 chart（见 `docs/VERSIONS.md`）。
 - **APISIX 进网格**：`gateway` 命名空间也注入 sidecar（PERMISSIVE 接收外部流量），上游 `pass_host: node`，
   因此 APISIX → bff/web 走 mTLS 并受 DestinationRule/VirtualService 约束。
-- **k8s 中关闭 OTel**（`OTEL_SDK_DISABLED=true`）：集群内未部署 Collector/Tempo/Loki，链路追踪演示在 compose 的 `obs` profile 中完成。
+- **OTel**：base 中 `OTEL_SDK_DISABLED=true`（可单独部署 base 而无需 Collector）；overlays/kind 打开并指向
+  `otel-collector.observability`（Go/Python/Node 走 OTLP/gRPC :4317，C/C++ 走 OTLP/HTTP :4318/v1/traces）。
+- **Kafka（M8）只在 compose 中部署**：k8s 的 order 未设置 `KAFKA_BROKERS`，Kafka 旁路关闭，行为与 M7 相同（见 docs/kafka.md）。
 
 ## 2. 启动 / 清理
 
@@ -36,7 +40,7 @@ kubectl -n simple get pods                # 每个应用 2/2（应用 + istio-pr
 kind delete cluster --name simple         # 清理
 ```
 
-入口：前端 http://localhost:18080/ ，GraphQL http://localhost:18080/graphql ，Prometheus http://localhost:19090/
+入口：前端 http://localhost:18080/ ，GraphQL http://localhost:18080/graphql ，Prometheus http://localhost:19090/ ，Grafana http://localhost:13000/ （匿名只读，admin/admin）
 
 实测：
 ```bash
@@ -115,10 +119,60 @@ kubectl -n simple set env deploy/order PRICING_TIMEOUT=300ms
 > 实测 delay=1s 时请求耗时 ~1s 且成功（`response_flags: DI`），因此改用真实的慢上游。
 > https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/fault_filter
 
-## 6. 未验证 / 限制
+## 6. 演示 4：promotion（纯 TCP）consecutiveGatewayErrors 异常检测
 
-- **promotion（bRPC baidu_std，纯 TCP）的 `consecutiveGatewayErrors` 异常检测**：已配置，未做故障演练（TCP 代理只能识别连接失败类错误）。
-- **连接池上限（`connectionPool` → `upstream_rq_pending_overflow` / `upstream_cx_overflow`）**：已配置并已开放相应统计，未做压满演练。
-- **k6 经 APISIX 压测**：未在集群中执行（会被每 IP 限流挡住，需要放宽或按 consumer 限流）；k6 压测数据来自 compose 环境。
-- **集群中的链路追踪 / 日志**：未部署 Collector/Tempo/Loki，k8s 中 OTel 关闭。
+`demos/promotion-dead.yaml`：一个带 `app=promotion` 标签、8002 端口无人监听的 Pod（健康检查走 nginx :8090），进入 promotion 负载均衡。
+
+```bash
+kubectl apply -f deploy/k8s/demos/promotion-dead.yaml
+# bRPC 客户端（pricing → promotion）是单条长连接，TCP 负载均衡只在建连时发生，所以用短连接制造新连接：
+kubectl -n simple exec deploy/pricing -c pricing -- sh -c 'for i in $(seq 1 30); do curl -s -o /dev/null -m1 http://promotion:8002/health; done'
+kubectl -n simple exec deploy/pricing -c istio-proxy -- pilot-agent request GET clusters | grep 'promotion.*8002.*health_flags'
+#   实测：坏端点 cx_connect_fail 5 次后 health_flags::/failed_outlier_check
+kubectl -n simple exec deploy/pricing -c istio-proxy -- pilot-agent request GET stats | grep promotion.*ejections_enforced_consecutive_gateway_failure
+#   实测：1
+kubectl delete -f deploy/k8s/demos/promotion-dead.yaml
+```
+
+> 局限：TCP 层异常检测只影响**新连接**；pricing 已建立的 bRPC 长连接不受影响。
+
+## 7. 演示 5：连接池溢出（recommendation）
+
+`demos/recommendation-tight-pool.yaml` 把 recommendation 的 DestinationRule 改为 `http2MaxRequests: 1`、`http1MaxPendingRequests: 1`、`maxConnections: 1`。
+
+```bash
+kubectl apply -f deploy/k8s/demos/recommendation-tight-pool.yaml
+# 并发 60 个 GraphQL 商品列表（每个商品查相似推荐）
+#   实测：60/60 HTTP 200；300 个相似列表中 177 个为空（BFF 降级），bff_degraded_total{reason="recommendation_unavailable"} 177→389
+#   bff sidecar 访问日志 750 条 response_flags=UO；upstream_rq_active_overflow 631
+#   （注意：被触发的是 active 溢出，不是 upstream_rq_pending_overflow——后者只到 4；proxyStatsMatcher 需包含 .*overflow.*）
+kustomize build deploy/k8s/mesh | kubectl apply -f -      # 恢复
+```
+
+## 8. 链路追踪 / 日志（集群内）
+
+```bash
+GRAPHQL_URL=http://localhost:18080/graphql \
+TEMPO_URL=http://admin:admin@localhost:13000/api/datasources/proxy/uid/tempo \
+LOKI_URL=http://admin:admin@localhost:13000/api/datasources/proxy/uid/loki \
+EXPECT=apisix,bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter \
+scripts/verify-tracing.sh
+#   实测：TRACING OK，10 个服务（含 apisix `POST /graphql`、C++ 与 C 服务）在同一 trace；
+#   链路 apisix → bff → order → publish order.created → inventory/notification process order.created
+```
+
+APISIX 3.21 的坑（均已实测）：`opentelemetry` 不在默认插件列表，`config.yaml` 需显式列出 `plugins:`；
+Collector 地址必须写在 `apisix.yaml` 的 `plugin_metadata`（写在 `plugin_attr` 报 "plugin_metadata is required"）；
+`apisix.yaml` 中**注释里的** `${{VAR}}` 也会被环境变量替换，变量不存在时 APISIX 启动失败。
+
+## 9. 压测（集群内 k6）与线程转储
+
+见 [docs/runbooks/load-testing.md](../../docs/runbooks/load-testing.md)（实测 200 rps × 60s，12001 请求 0 失败，p95 13.71ms）
+与 [docs/runbooks/thread-dumps.md](../../docs/runbooks/thread-dumps.md)（`kubectl debug` 临时容器 + gdb / py-spy）。
+
+## 10. 未验证 / 限制
+
+- Kafka / analytics 未部署到 K8S（compose 已验证，见 docs/kafka.md）。
+- 观测组件存储为 emptyDir，Pod 重建即丢数据；生产应使用对象存储（Tempo/Loki）与持久卷。
+- APISIX 压测消费者密钥 `loadtest-dev-only-key` 明文提交，仅限开发环境。
 - PostgreSQL / RabbitMQ 为单实例 StatefulSet，仅供演示；生产建议使用 CloudNativePG、RabbitMQ Cluster Operator。

@@ -23,6 +23,8 @@
 | pgvector | **0.8.7**（apt 包 `postgresql-19-pgvector`） | https://github.com/pgvector/pgvector ；https://hub.docker.com/r/pgvector/pgvector/tags |
 | RabbitMQ | **4.4.1**（镜像 `rabbitmq:4.4.1-management`） | https://github.com/rabbitmq/rabbitmq-server/releases ；https://www.rabbitmq.com/docs |
 | Apache bRPC | **1.18.0** | https://github.com/apache/brpc/releases ；https://brpc.apache.org/docs/ |
+| Apache Kafka（M8，KRaft） | **4.4.0**（镜像 `apache/kafka:4.4.0`，2026-10-22） | https://kafka.apache.org/downloads ；https://hub.docker.com/r/apache/kafka/tags ；https://kafka.apache.org/documentation/#kraft |
+| opentelemetry-cpp（C++ 服务，静态库，仅 OTLP/HTTP） | **v1.30.0**（2026-10-22） | https://github.com/open-telemetry/opentelemetry-cpp/releases ；https://opentelemetry.io/docs/languages/cpp/ |
 | Docker Engine（box 上验证所用） | 29.10.1 | https://github.com/moby/moby/releases |
 | Docker Compose | v5.8.0 | https://github.com/docker/compose/releases |
 | Apache APISIX | **3.21.0** | https://github.com/apache/apisix/releases ；https://apisix.apache.org/docs/apisix/getting-started/README/ |
@@ -54,6 +56,7 @@
 | go.opentelemetry.io/otel（sdk / otlptracegrpc 同版本） | v1.47.0 | https://opentelemetry.io/docs/languages/go/ |
 | go.opentelemetry.io/contrib/.../otelgrpc、otelhttp | v0.72.0 | https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc |
 | github.com/exaring/otelpgx | v0.13.0 | https://github.com/exaring/otelpgx |
+| github.com/twmb/franz-go（kgo；kmsg v1.15.2） | v1.22.3 | https://pkg.go.dev/github.com/twmb/franz-go/pkg/kgo ；https://github.com/twmb/franz-go |
 
 ## 前端 / BFF（npm registry `latest`）
 
