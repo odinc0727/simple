@@ -1,0 +1,28 @@
+{
+  "name": "@simple/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "React 前端（Vite + Apollo Client）：浏览商品、下单、查看订单与异步任务状态",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "preview": "vite preview",
+    "e2e": "node e2e/smoke.mjs"
+  },
+  "dependencies": {
+    "@apollo/client": "4.3.8",
+    "graphql": "17.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "puppeteer-core": "25.18.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8"
+  }
+}
