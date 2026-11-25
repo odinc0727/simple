@@ -36,6 +36,7 @@ notification —— 订单通知服务（Python 3.15 + asyncio）
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -47,13 +48,13 @@ from typing import Any
 
 import aio_pika
 from aio_pika.abc import AbstractConnection, AbstractIncomingMessage
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from opentelemetry import propagate, trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import SpanKind, Status, StatusCode
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from psycopg_pool import AsyncConnectionPool
 
 # ----------------------------------------------------------------------------
@@ -231,10 +232,9 @@ async def consume(state: State, stop: asyncio.Event) -> None:
                 backoff = 1.0  # 本轮曾成功消费过：断线后从最小退避重新开始
             state.amqp_ready = False
             log.warning("amqp consumer down, reconnecting", extra={"fields": {"err": repr(exc), "backoff_s": backoff}})
-            try:
+            # 退避等待；期间收到停机信号则立即结束（超时 = 正常退避结束）
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=backoff)
-            except TimeoutError:
-                pass
             backoff = min(backoff * 2, 15.0)
 
 
@@ -302,7 +302,8 @@ async def ops_http(state: State, stop: asyncio.Event) -> None:
         try:
             line = (await asyncio.wait_for(reader.readline(), 5)).decode(errors="replace")
             path = line.split(" ")[1] if line.count(" ") >= 2 else "/"
-            while (h := await reader.readline()) not in (b"\r\n", b"\n", b""):
+            # 读完并丢弃请求头（运维端点不需要）
+            while (await reader.readline()) not in (b"\r\n", b"\n", b""):
                 pass
             status, ctype, body = "200 OK", "text/plain", b"ok\n"
             match path:
@@ -327,8 +328,8 @@ async def ops_http(state: State, stop: asyncio.Event) -> None:
                     status, body = "404 Not Found", b"not found\n"
             writer.write(f"HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
             await writer.drain()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001  客户端断开 / 超时：只影响这一次探测，记 debug 日志即可
+            log.debug("ops http request failed: %r", e)
         finally:
             writer.close()
 

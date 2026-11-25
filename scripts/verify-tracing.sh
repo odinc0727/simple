@@ -21,7 +21,6 @@ G="${GRAPHQL_URL:-http://localhost:4000/graphql}"
 TEMPO="${TEMPO_URL:-http://localhost:3200}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
 EXPECT="${EXPECT:-bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter,analytics}"
-ALICE=019abb00-0000-7000-8000-000000000001
 TID=$(python3 -c 'import secrets;print(secrets.token_hex(16))')
 SID=$(python3 -c 'import secrets;print(secrets.token_hex(8))')
 TP="00-$TID-$SID-01"

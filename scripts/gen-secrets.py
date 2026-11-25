@@ -136,9 +136,8 @@ def main() -> int:
     }
     write_private(RABBIT_USERS, json.dumps(users, indent=2) + "\n")
 
-    rel = lambda p: p.relative_to(ROOT)  # noqa: E731
-    print(f"{rel(ENV_FILE)}: {'全部重新生成' if args.rotate else ('新增 ' + ', '.join(added) if added else '已存在，保持不变')}")
-    print(f"{rel(RABBIT_USERS)}: 已渲染（用户 {merged['RABBITMQ_USER']}）")
+    print(f"{ENV_FILE.relative_to(ROOT)}: {'全部重新生成' if args.rotate else ('新增 ' + ', '.join(added) if added else '已存在，保持不变')}")
+    print(f"{RABBIT_USERS.relative_to(ROOT)}: 已渲染（用户 {merged['RABBITMQ_USER']}）")
     return 0
 
 

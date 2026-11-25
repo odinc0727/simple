@@ -1,0 +1,14 @@
+# Ruff（Python lint）配置：https://docs.astral.sh/ruff/configuration/
+# CI：scripts/ci/lint.sh 用 ghcr.io/astral-sh/ruff:0.17.6 镜像运行，宿主机无需安装 Python 工具
+target-version = "py315"     # 与运行时一致（python:3.15.2-slim-trixie）
+line-length = 140
+
+[lint]
+# 在默认规则（E4/E7/E9/F 等）之外：导入排序、pyupgrade、bugbear、简化、Ruff 自有规则
+#   规则列表：https://docs.astral.sh/ruff/rules/
+extend-select = ["I", "UP", "B", "SIM", "RUF"]
+# 中文注释 / 文档字符串里的全角标点（，：（））不是笔误，关闭“易混淆字符”检查
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[lint.isort]
+known-first-party = ["notification"]
