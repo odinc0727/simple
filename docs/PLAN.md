@@ -109,8 +109,8 @@
 | 维度 | 方案 |
 |---|---|
 | 指标 | Go：`prometheus/client_golang` `/metrics`；C++：bRPC 内置 `/brpc_metrics`（Prometheus 格式）；Python：`prometheus-client`；RabbitMQ：内置 prometheus 插件 `:15692`；PG：`postgres_exporter`。Prometheus 抓取，Grafana 看板 |
-| 链路追踪 | OpenTelemetry SDK（Go/Python/Node），OTLP → OpenTelemetry Collector → Tempo；AMQP 消息头携带 `traceparent` 跨 MQ 串联 |
-| 日志 | 结构化 JSON 输出 stdout（Go `log/slog`），带 `trace_id`、`event_id`；Promtail/Alloy → Loki |
+| 链路追踪 | OpenTelemetry SDK（Go/Python/Node），OTLP → OpenTelemetry Collector → Tempo；`traceparent` 随 outbox 行落库、写入 AMQP 消息头，跨 MQ 串联；C payment-adapter 透传 traceparent 并写入日志；C++ bRPC 服务暂无 OTel SDK（只作为调用方 client span 的叶子） |
+| 日志 | 结构化 JSON 输出 stdout（Go slog / Python / Node / C 均为 JSON），带 `trace_id`、`span_id`；Docker json-file（带 compose 服务名标签）→ OTel Collector `file_log` 接收器解析 → Loki 原生 OTLP；Grafana Tempo↔Loki 双向跳转。（Promtail 已停止维护，故未采用） |
 | 健康检查 | 每个服务 `/healthz`（存活）与 `/readyz`（就绪：依赖 DB/MQ 可用）；gRPC Health Checking Protocol；compose `healthcheck` / K8S probes |
 | 优雅停机 | 捕获 SIGTERM → 停止接新请求 → 等待在途请求/消费完成 → 关闭连接池 |
 | 任务状态 | `ops.v_outbox_status`、`ops.v_inbox_status`、`ops.jobs`；order 服务 `/debug/outbox`；RabbitMQ 管理界面 `:15672` |
@@ -120,7 +120,7 @@
 ## 7. 部署
 
 - **开发（第 1–4 阶段）**：`deploy/compose/compose.yaml`，`docker compose up -d` 一键起全部；可选 profile `obs`（Prometheus/Grafana/Tempo/Loki/Collector）、`load`（k6）。
-- **集群（第 5–6 阶段）**：kind（节点是容器）→ Helm 安装 Istio、APISIX、kube-prometheus-stack、RabbitMQ；自研服务用 Kustomize（`deploy/k8s/base` + `overlays/dev`）。
+- **集群（第 5–6 阶段）**：kind（节点是容器，kube-proxy nftables 模式）→ istioctl 安装 Istio（minimal + 原生 nftables）、Helm 安装 Prometheus（prometheus-community/prometheus）；自研服务、PostgreSQL/RabbitMQ 单实例、Istio 策略与 APISIX（standalone，无 etcd）用 Kustomize（`deploy/k8s/base` + `mesh` + `gateway` → `overlays/kind`），一键脚本 `scripts/k8s-up.sh`。
 
 ## 8. 目录结构
 
@@ -135,15 +135,15 @@ simple/
 │   ├── inventory/        Go
 │   ├── pricing/          C++ bRPC
 │   ├── promotion/        C++ bRPC
-│   ├── recommendation/   C++ bRPC（规划）
-│   ├── risk/             C++ bRPC（规划）
-│   ├── payment-adapter/  C（规划）
-│   ├── notification/     Python（规划）
-│   └── bff/              Node.js + TS GraphQL（规划）
-├── web/             React + Vite + TS（规划）
+│   ├── recommendation/   C++ bRPC（pgvector 相似商品）
+│   ├── risk/             C++ bRPC（规则风控）
+│   ├── payment-adapter/  C23（支付回调验签 + outbox relay）
+│   ├── notification/     Python（通知，inbox 幂等）
+│   ├── bff/              Node.js + TS GraphQL（graphql-yoga）
+│   └── web/              React + Vite + Apollo Client（nginx 托管）
 ├── deploy/
-│   ├── compose/     docker compose 及 Prometheus/Grafana 配置
-│   └── k8s/         kind、Helm values、Kustomize（规划）
+│   ├── compose/     docker compose 及 Prometheus/Grafana/OTel Collector/Tempo/Loki 配置
+│   └── k8s/         kind、Istio、Prometheus Helm values、Kustomize（base/mesh/gateway/overlays）
 ├── loadtest/        k6 脚本
 └── scripts/         线程转储、冒烟测试等脚本
 ```
