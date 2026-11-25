@@ -1,0 +1,78 @@
+# =============================================================================
+# simple —— 本地开发用 Docker Compose
+# =============================================================================
+# 用法（在仓库根目录）：
+#   docker compose -f deploy/compose/compose.yaml up -d --build
+#   docker compose -f deploy/compose/compose.yaml ps
+# 文档：
+#   Compose 文件规范：https://docs.docker.com/reference/compose-file/
+#   healthcheck：     https://docs.docker.com/reference/compose-file/services/#healthcheck
+#   depends_on 条件： https://docs.docker.com/reference/compose-file/services/#depends_on
+# 所有端口只绑定 127.0.0.1，避免暴露到局域网。
+# =============================================================================
+name: simple
+
+x-go-env: &go-env
+  LOG_LEVEL: info
+  # 优雅停机等待时间（与下面 stop_grace_period 配合）
+  SHUTDOWN_TIMEOUT: 20s
+
+services:
+  postgres:
+    build: ../../docker/postgres
+    image: simple/postgres:19-postgis3.7-pgvector0.8.7
+    environment:
+      POSTGRES_PASSWORD: postgres     # 仅本地开发
+      POSTGRES_DB: simple
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - max_connections=300
+      - -c
+      - log_min_duration_statement=200   # 慢 SQL 日志（毫秒）
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d simple"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    image: simple/postgres:19-postgis3.7-pgvector0.8.7
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: simple
+    volumes:
+      - ../../db/migrations:/migrations:ro
+      - ../../scripts/migrate.sh:/migrate.sh:ro
+    entrypoint: ["bash", "/migrate.sh"]
+    restart: "no"
+
+  rabbitmq:
+    image: rabbitmq:4.4.1-management
+    hostname: rabbitmq          # RabbitMQ 节点名依赖 hostname，固定后数据卷可复用
+    environment:
+      RABBITMQ_DEFAULT_USER: simple
+      RABBITMQ_DEFAULT_PASS: simple
+    ports:
+      - "127.0.0.1:5672:5672"     # AMQP
+      - "127.0.0.1:15672:15672"   # 管理界面 http://localhost:15672 （simple/simple）
+      - "127.0.0.1:15692:15692"   # Prometheus 指标 /metrics
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      # https://www.rabbitmq.com/docs/monitoring#health-checks
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+volumes:
+  pgdata: {}
+  rabbitdata: {}
