@@ -38,6 +38,9 @@
 ## 2. 启动 / 清理
 
 ```bash
+# 密钥：仓库中没有明文密钥。k8s-up.sh 第 7 步先运行 scripts/gen-secrets.py（生成 / 补齐 deploy/compose/.env，幂等），
+#   再运行 scripts/k8s-secrets.sh 创建 simple-secrets / rabbitmq-users / k6-loadtest / apisix-secrets / grafana-admin。
+#   手工 kustomize apply 前也要先跑这两个脚本，否则 Pod 停在 CreateContainerConfigError（找不到 Secret）。详见 docs/secrets.md
 # 先在 compose 中构建镜像（脚本只 kind load 本地 simple/* 镜像，公共镜像由节点直接拉取）
 docker compose -f deploy/compose/compose.yaml build
 scripts/k8s-up.sh                         # 约 5 分钟：kind → istioctl → helm prometheus → kustomize apply → 等待就绪
@@ -45,7 +48,7 @@ kubectl -n simple get pods                # 每个应用 2/2（应用 + istio-pr
 kind delete cluster --name simple         # 清理
 ```
 
-入口：前端 http://localhost:18080/ ，GraphQL http://localhost:18080/graphql ，Prometheus http://localhost:19090/ ，Grafana http://localhost:13000/ （匿名只读，admin/admin）
+入口：前端 http://localhost:18080/ ，GraphQL http://localhost:18080/graphql ，Prometheus http://localhost:19090/ ，Grafana http://localhost:13000/ （匿名只读；admin 密码为 `deploy/compose/.env` 中的 `GRAFANA_ADMIN_PASSWORD`）
 
 实测：
 ```bash
@@ -53,7 +56,12 @@ GRAPHQL_URL=http://localhost:18080/graphql scripts/smoke-graphql.sh   # → GRAP
 WEB_URL=http://localhost:18080 npm --prefix services/web run e2e        # → E2E OK（无头 Chrome 走 APISIX）
 ```
 Prometheus 活动目标全部 `up`：apisix、bff、inventory、notification、order、payment-adapter、postgres、pricing×2、promotion、
-rabbitmq、recommendation、risk、istiod、kubernetes-*。
+rabbitmq、recommendation、risk、analytics、Kafka broker / Kafka Exporter（:9404）、istiod、kubernetes-*。
+
+2026-11-25（UTC-8）删除集群后从零执行 `scripts/k8s-up.sh`：4 分 37 秒完成（退出码 0），5 个 Secret 创建成功，
+迁移 Job 输出 `role passwords set: 9`；随后 smoke-graphql、浏览器 e2e、verify-tracing（11 个服务）、集群内 k6 全部通过。
+APISIX：不带 key 100 个并发请求 13 × 200 / 87 × 429；带 `.env` 中的 `LOADTEST_KEY` 100 × 200；旧的、曾提交在仓库里的
+key → 401 `Invalid API key in request`。Grafana：生成的 admin 密码可登录；`admin/admin` 只会落到匿名 Viewer（建文件夹 403）。
 
 ## 3. 演示 1：APISIX 网关限流与熔断
 
@@ -175,8 +183,8 @@ kill %1; rm -f /tmp/r*.json
 
 ```bash
 GRAPHQL_URL=http://localhost:18080/graphql \
-TEMPO_URL=http://admin:admin@localhost:13000/api/datasources/proxy/uid/tempo \
-LOKI_URL=http://admin:admin@localhost:13000/api/datasources/proxy/uid/loki \
+TEMPO_URL=http://localhost:13000/api/datasources/proxy/uid/tempo \
+LOKI_URL=http://localhost:13000/api/datasources/proxy/uid/loki \
 EXPECT=apisix,bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter,analytics \
 scripts/verify-tracing.sh
 #   实测：TRACING OK，11 个服务（含 apisix `POST /graphql`、C++ 与 C 服务、经 Kafka 的 analytics `process order.created`）在同一 trace；
@@ -234,6 +242,6 @@ kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
 
 ## 12. 未验证 / 限制
 
-- 观测组件已改用 PVC（见第 10 节后的“观测数据持久化”），但仍是单副本 + 节点本地盘（local-path）；生产应让 Tempo / Loki 使用对象存储、Prometheus 用远端存储或 Thanos / Mimir。
-- APISIX 压测消费者密钥 `loadtest-dev-only-key` 明文提交，仅限开发环境。
+- 观测组件已改用 PVC（见第 11 节“观测数据持久化”），但仍是单副本 + 节点本地盘（local-path）；生产应让 Tempo / Loki 使用对象存储、Prometheus 用远端存储或 Thanos / Mimir。
+- Secret 由 `scripts/k8s-secrets.sh` 从开发机上的 `.env` 创建，etcd 未开启静态加密；生产做法（External Secrets Operator / Vault）见 docs/secrets.md。
 - PostgreSQL / RabbitMQ 为单实例 StatefulSet，仅供演示；生产建议使用 CloudNativePG、RabbitMQ Cluster Operator。

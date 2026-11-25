@@ -25,8 +25,12 @@ spec:
           envFrom:
             - configMapRef: { name: otel-env }
           env:
+            # 密码来自 Secret simple-secrets（scripts/k8s-secrets.sh 从 .env 创建）；$(VAR) 引用前面已定义的环境变量
+            #   https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_BFF_READER } }
             - name: DATABASE_URL
-              value: "postgresql://bff_reader:bff_reader@postgres:5432/simple?application_name=bff"
+              value: "postgresql://bff_reader:$(DB_PASSWORD)@postgres:5432/simple?application_name=bff"
             - name: ORDER_ADDR
               value: "dns:///order:9090"
             - name: RECOMMENDATION_ADDR
@@ -36,7 +40,7 @@ spec:
             - name: PAYMENT_ADAPTER_URL
               value: "http://payment-adapter:8080"
             - name: PAYMENT_HMAC_SECRET
-              value: "dev-only-secret"
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: PAYMENT_HMAC_SECRET } }
           ports:
             - { name: http, containerPort: 4000 }
           resources:

@@ -48,10 +48,15 @@ spec:
           volumeMounts:
             - { name: data, mountPath: /var/lib/rabbitmq }
             - { name: config, mountPath: /etc/rabbitmq/conf.d/20-simple.conf, subPath: rabbitmq.conf }
-            - { name: config, mountPath: /etc/rabbitmq/definitions.json, subPath: definitions.json }
+            # rabbitmq.conf 中 load_definitions = /etc/rabbitmq/definitions.d（目录导入，按文件名顺序）
+            - { name: config, mountPath: /etc/rabbitmq/definitions.d/10-topology.json, subPath: definitions.json }
+            - { name: users, mountPath: /etc/rabbitmq/definitions.d/20-users.json, subPath: 20-users.json }
       volumes:
         - name: config
           configMap: { name: rabbitmq-config }
+        # 用户与权限（加盐哈希），scripts/k8s-secrets.sh 从 users.local.json 创建
+        - name: users
+          secret: { secretName: rabbitmq-users }
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

@@ -29,10 +29,18 @@ spec:
               value: "info"
             - name: SHUTDOWN_TIMEOUT
               value: "20s"
+            # 密码来自 Secret simple-secrets（scripts/k8s-secrets.sh 从 .env 创建）；$(VAR) 引用前面已定义的环境变量
+            #   https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_INVENTORY_SVC } }
             - name: DATABASE_URL
-              value: "postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30"
+              value: "postgres://inventory_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=inventory&pool_max_conns=30"
+            - name: RABBITMQ_USER
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: RABBITMQ_USER } }
+            - name: RABBITMQ_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: RABBITMQ_PASSWORD } }
             - name: AMQP_URL
-              value: "amqp://simple:simple@rabbitmq:5672/"
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq:5672/"
             - name: EXPIRY_INTERVAL
               value: "30s"
           ports:

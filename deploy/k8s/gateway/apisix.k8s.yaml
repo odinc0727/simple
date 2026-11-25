@@ -36,6 +36,11 @@ spec:
           livenessProbe:
             tcpSocket: { port: 9080 }
             periodSeconds: 15
+          # apisix.yaml 里消费者 loadtest 的 key 写成环境变量引用（standalone 模式加载时替换），值来自 Secret
+          #   https://apisix.apache.org/docs/apisix/deployment-modes/#standalone （环境变量）
+          env:
+            - name: LOADTEST_KEY
+              valueFrom: { secretKeyRef: { name: apisix-secrets, key: LOADTEST_KEY } }
           lifecycle:
             # 停止前等待端点摘除，避免正在建立的连接被拒绝
             preStop: { exec: { command: ["sh", "-c", "sleep 5"] } }

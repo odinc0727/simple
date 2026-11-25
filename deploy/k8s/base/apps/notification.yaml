@@ -25,10 +25,18 @@ spec:
           envFrom:
             - configMapRef: { name: otel-env }
           env:
+            # 密码来自 Secret simple-secrets（scripts/k8s-secrets.sh 从 .env 创建）；$(VAR) 引用前面已定义的环境变量
+            #   https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_NOTIFICATION_SVC } }
             - name: DATABASE_URL
-              value: "postgresql://notification_svc:notification_svc@postgres:5432/simple?application_name=notification"
+              value: "postgresql://notification_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=notification"
+            - name: RABBITMQ_USER
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: RABBITMQ_USER } }
+            - name: RABBITMQ_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: RABBITMQ_PASSWORD } }
             - name: AMQP_URL
-              value: "amqp://simple:simple@rabbitmq:5672/"
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq:5672/"
           ports:
             - { name: http, containerPort: 8080 }
           securityContext:

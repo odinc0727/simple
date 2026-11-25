@@ -23,6 +23,10 @@ spec:
         - name: k6
           image: grafana/k6:2.4.0
           args: ["run", "-e", "RATE=200", "-e", "DURATION=60s", "/scripts/graphql.js"]
+          # x-loadtest-key 头的值：与 APISIX 消费者 loadtest 的 key 相同（Secret k6-loadtest，scripts/k8s-secrets.sh 创建）
+          env:
+            - name: LOADTEST_KEY
+              valueFrom: { secretKeyRef: { name: k6-loadtest, key: LOADTEST_KEY } }
           volumeMounts:
             - { name: scripts, mountPath: /scripts }
           resources:

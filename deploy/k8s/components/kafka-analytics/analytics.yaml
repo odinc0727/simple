@@ -31,8 +31,12 @@ spec:
           env:
             - { name: LOG_LEVEL, value: "info" }
             - { name: SHUTDOWN_TIMEOUT, value: "20s" }
+            # 密码来自 Secret simple-secrets（scripts/k8s-secrets.sh 从 .env 创建）；$(VAR) 引用前面已定义的环境变量
+            #   https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_ANALYTICS_SVC } }
             - name: DATABASE_URL
-              value: "postgres://analytics_svc:analytics_svc@postgres:5432/simple?application_name=analytics"
+              value: "postgres://analytics_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=analytics"
             # Strimzi 为 Kafka 集群 simple-kafka 生成的 bootstrap Service（命名空间 kafka）
             - { name: KAFKA_BROKERS, value: "simple-kafka-kafka-bootstrap.kafka:9092" }
             - { name: KAFKA_GROUP, value: "analytics" }

@@ -217,7 +217,9 @@ spec:
           env:
             - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "true" }      # 仅本地演示
             - { name: GF_AUTH_ANONYMOUS_ORG_ROLE, value: "Viewer" }
-            - { name: GF_SECURITY_ADMIN_PASSWORD, value: "admin" }
+            # admin 密码来自 Secret grafana-admin（scripts/k8s-secrets.sh 创建）
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: grafana-admin, key: GRAFANA_ADMIN_PASSWORD } }
             - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
           ports:
             - { name: http, containerPort: 3000 }

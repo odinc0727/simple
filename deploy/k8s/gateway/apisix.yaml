@@ -74,13 +74,15 @@ plugin_metadata:
       max_export_batch_size: 256
       inactive_timeout: 2
 
-# 消费者（仅开发：key 明文写在仓库里；生产应放在 Secret / 外部 KMS，standalone 模式支持环境变量注入）
-#   注意：本文件中的注释也会被做环境变量替换，不要在注释里写 $ 加双花括号的写法
+# 消费者：key 不写在仓库里，用环境变量 LOADTEST_KEY 注入（Deployment 从 Secret apisix-secrets 读取，
+#   该 Secret 由 scripts/k8s-secrets.sh 从 deploy/compose/.env 创建）。APISIX standalone 模式加载本文件时
+#   把“美元符 + 双花括号包住的变量名”替换为环境变量值；变量不存在时 APISIX 启动失败（fail fast）。
+#   注意：本文件中的注释也会被做环境变量替换，不要在注释里写出该语法本身
 #   https://apisix.apache.org/docs/apisix/terminology/consumer/
 consumers:
   - username: loadtest
     plugins:
-      key-auth: { key: loadtest-dev-only-key }
+      key-auth: { key: "${{LOADTEST_KEY}}" }
 
 upstreams:
   - id: bff

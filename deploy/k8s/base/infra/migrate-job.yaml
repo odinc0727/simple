@@ -22,4 +22,24 @@ spec:
             - { name: PGUSER, value: postgres }
             - { name: PGDATABASE, value: simple }
             - name: PGPASSWORD
-              valueFrom: { secretKeyRef: { name: postgres-superuser, key: POSTGRES_PASSWORD } }
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: POSTGRES_PASSWORD } }
+            # DB_PASSWORD_<ROLE>：迁移完成后 migrate.sh 据此设置各登录角色密码（ALTER ROLE … PASSWORD）。
+            #   逐键引用而不是 envFrom 整个 Secret：迁移 Job 拿不到 RabbitMQ / HMAC 等与它无关的密钥（最小权限）
+            - name: DB_PASSWORD_ORDER_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_ORDER_SVC } }
+            - name: DB_PASSWORD_INVENTORY_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_INVENTORY_SVC } }
+            - name: DB_PASSWORD_PRICING_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_PRICING_SVC } }
+            - name: DB_PASSWORD_NOTIFICATION_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_NOTIFICATION_SVC } }
+            - name: DB_PASSWORD_BFF_READER
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_BFF_READER } }
+            - name: DB_PASSWORD_ANALYST_RO
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_ANALYST_RO } }
+            - name: DB_PASSWORD_PAYMENT_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_PAYMENT_SVC } }
+            - name: DB_PASSWORD_RECOMMENDATION_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_RECOMMENDATION_SVC } }
+            - name: DB_PASSWORD_ANALYTICS_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_ANALYTICS_SVC } }

@@ -53,6 +53,9 @@ helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator
   -f "$ROOT/deploy/k8s/kafka/strimzi-values.yaml" --wait
 
 echo "==> 7/7 部署应用 + Istio 策略 + APISIX + 可观测性 + Kafka（Kustomize）"
+# 密钥：仓库中没有任何明文密钥。先生成 / 补齐 deploy/compose/.env（幂等），再据此创建各命名空间的 Secret
+python3 "$ROOT/scripts/gen-secrets.py"
+"$ROOT/scripts/k8s-secrets.sh" "kind-$CLUSTER"
 kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlays/kind" | "${K[@]}" apply -f -
 "${K[@]}" -n simple wait --for=condition=complete job/migrate --timeout=300s
 "${K[@]}" -n simple rollout status deploy --timeout=300s
@@ -65,4 +68,4 @@ kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlay
 "${K[@]}" -n simple rollout status deploy/analytics --timeout=300s
 echo
 echo "完成：前端 http://localhost:18080/   GraphQL http://localhost:18080/graphql   Prometheus http://localhost:19090/"
-echo "      Grafana http://localhost:13000/ （admin/admin）"
+echo "      Grafana http://localhost:13000/ （匿名只读；admin 密码：deploy/compose/.env 中的 GRAFANA_ADMIN_PASSWORD）"
