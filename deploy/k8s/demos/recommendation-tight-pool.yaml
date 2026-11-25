@@ -1,0 +1,32 @@
+# =============================================================================
+# 演示：Istio 连接池熔断（connectionPool 溢出）+ BFF 降级
+# -----------------------------------------------------------------------------
+# 把 recommendation 的 DestinationRule 临时收紧为“最多 1 个并发请求、不排队”：
+#   http2MaxRequests: 1        —— 并发请求上限（gRPC/HTTP2）
+#   http1MaxPendingRequests: 1 —— 等待连接的排队上限（HTTP/2 下亦约束 pending 队列）
+# 并发调用时超出部分由调用方 sidecar 立即返回 503（response_flags=UO，upstream overflow），
+# 计数 upstream_rq_active_overflow（并发请求上限溢出）/ upstream_rq_pending_overflow（排队溢出）；BFF 对推荐失败降级为空列表
+# （similar: []，bff_degraded_total{dependency="recommendation"} 增加），商品列表仍然 200。
+# 与 mesh/destination-rules.yaml 中的 recommendation DR 同名，apply 即覆盖；演示后执行
+#   kustomize build deploy/k8s/mesh | kubectl apply -f -  恢复。
+# 文档：
+#   https://istio.io/latest/docs/reference/config/networking/destination-rule/#ConnectionPoolSettings
+#   https://istio.io/latest/docs/tasks/traffic-management/circuit-breaking/
+#   https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/circuit_breaking
+# =============================================================================
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: recommendation
+  namespace: simple
+spec:
+  host: recommendation.simple.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp: { maxConnections: 1, connectTimeout: 1s }
+      http: { http2MaxRequests: 1, http1MaxPendingRequests: 1, maxRequestsPerConnection: 0 }
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
