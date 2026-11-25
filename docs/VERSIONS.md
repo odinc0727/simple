@@ -1,0 +1,80 @@
+# 版本清单与来源
+
+> 核实时间：**2026-11-25（Asia/Shanghai）**。原则：一律使用当时最新稳定版并**精确固定**（镜像 tag、模块版本），
+> 升级时修改本表 + 对应 Dockerfile / go.mod / package.json，并在提交信息中注明。
+> 核实方式：官方发布页 / 官方包仓库 API（Docker Hub、proxy.golang.org、npm registry、PyPI、GitHub Releases、endoflife.date）。
+
+## 语言与编译器
+
+| 技术 | 固定版本 | 语法标准 | 来源 |
+|---|---|---|---|
+| Go | **1.27.4**（镜像 `golang:1.27.4-trixie`） | `go 1.27`（go.mod） | https://go.dev/dl/?mode=json ；https://go.dev/doc/devel/release |
+| GCC（C/C++） | **16.2**（镜像 `gcc:16.2.0-trixie`） | C++：`-std=c++26`；C：`-std=c23` | https://gcc.gnu.org/ ；https://gcc.gnu.org/projects/cxx-status.html ；https://hub.docker.com/_/gcc |
+| Python | **3.15.2**（镜像 `python:3.15.2-slim-trixie`） | 3.15 | https://www.python.org/downloads/ ；https://endoflife.date/python |
+| Node.js | **26.13.1 LTS (Lithium)** | — | https://nodejs.org/dist/index.json ；https://nodejs.org/en/about/previous-releases |
+| TypeScript | **7.0.2** | — | https://www.npmjs.com/package/typescript |
+
+## 基础设施
+
+| 技术 | 固定版本 | 来源 |
+|---|---|---|
+| PostgreSQL | **19.0**（镜像基于 `postgis/postgis:19-3.7`） | https://www.postgresql.org/ ；https://endoflife.date/postgresql |
+| PostGIS | **3.7** | https://hub.docker.com/r/postgis/postgis/tags ；https://postgis.net/documentation/ |
+| pgvector | **0.8.7**（apt 包 `postgresql-19-pgvector`） | https://github.com/pgvector/pgvector ；https://hub.docker.com/r/pgvector/pgvector/tags |
+| RabbitMQ | **4.4.1**（镜像 `rabbitmq:4.4.1-management`） | https://github.com/rabbitmq/rabbitmq-server/releases ；https://www.rabbitmq.com/docs |
+| Apache bRPC | **1.18.0** | https://github.com/apache/brpc/releases ；https://brpc.apache.org/docs/ |
+| Docker Engine（box 上验证所用） | 29.10.1 | https://github.com/moby/moby/releases |
+| Docker Compose | v5.8.0 | https://github.com/docker/compose/releases |
+| Apache APISIX | **3.21.0** | https://github.com/apache/apisix/releases ；https://apisix.apache.org/docs/apisix/getting-started/README/ |
+| Istio | **1.32.0** | https://github.com/istio/istio/releases ；https://istio.io/latest/docs/ |
+| kind | **v0.33.0**（节点镜像 `kindest/node:v1.37.0`） | https://github.com/kubernetes-sigs/kind/releases ；https://kind.sigs.k8s.io/ |
+| Kubernetes | v1.37.x | https://github.com/kubernetes/kubernetes/releases |
+| Helm | **v4.3.2** | https://github.com/helm/helm/releases ；https://helm.sh/docs/ |
+| Kustomize | **v5.8.3** | https://github.com/kubernetes-sigs/kustomize/releases |
+| Prometheus | **v3.16.0** | https://github.com/prometheus/prometheus/releases ；https://prometheus.io/docs/ |
+| Grafana | **13.3.2** | https://github.com/grafana/grafana/releases ；https://grafana.com/docs/grafana/latest/ |
+| Loki | **3.7.10** | https://github.com/grafana/loki/releases |
+| Tempo | **3.1.1** | https://github.com/grafana/tempo/releases |
+| OpenTelemetry Collector | **0.166.0** | https://github.com/open-telemetry/opentelemetry-collector-releases/releases |
+| k6 | **2.4.0**（镜像 `grafana/k6:2.4.0`） | https://github.com/grafana/k6/releases ；https://grafana.com/docs/k6/latest/ |
+
+## Go 模块（proxy.golang.org `@latest`）
+
+| 模块 | 版本 | 文档 |
+|---|---|---|
+| google.golang.org/grpc | v1.85.0 | https://grpc.io/docs/languages/go/ |
+| google.golang.org/protobuf | v1.36.12 | https://protobuf.dev/reference/go/ |
+| protoc-gen-go-grpc | v1.6.2 | https://pkg.go.dev/google.golang.org/grpc/cmd/protoc-gen-go-grpc |
+| github.com/jackc/pgx/v5 | v5.13.0 | https://pkg.go.dev/github.com/jackc/pgx/v5 |
+| github.com/rabbitmq/amqp091-go | v1.17.0 | https://pkg.go.dev/github.com/rabbitmq/amqp091-go |
+| github.com/prometheus/client_golang | v1.25.0 | https://pkg.go.dev/github.com/prometheus/client_golang |
+| go.opentelemetry.io/otel | v1.47.0 | https://opentelemetry.io/docs/languages/go/ |
+
+## 前端 / BFF（npm registry `latest`）
+
+| 包 | 版本 | 文档 |
+|---|---|---|
+| react / react-dom | 19.3.1 | https://react.dev/ |
+| vite | 8.3.8 | https://vite.dev/guide/ |
+| @vitejs/plugin-react | 6.3.0 | https://github.com/vitejs/vite-plugin-react |
+| @apollo/client | 4.3.8 | https://www.apollographql.com/docs/react |
+| graphql | 17.1.0 | https://graphql.org/graphql-js/ |
+| graphql-yoga | 6.1.1 | https://the-guild.dev/graphql/yoga-server/docs |
+| @grpc/grpc-js | 1.14.7 | https://grpc.io/docs/languages/node/ |
+| @grpc/proto-loader | 0.8.1 | https://www.npmjs.com/package/@grpc/proto-loader |
+
+## Python（PyPI）
+
+| 包 | 版本 | 文档 |
+|---|---|---|
+| aio-pika | 10.2.3 | https://docs.aio-pika.com/ |
+| psycopg | 3.3.9 | https://www.psycopg.org/psycopg3/docs/ |
+| prometheus-client | 0.26.0 | https://prometheus.github.io/client_python/ |
+| py-spy | 0.4.4 | https://github.com/benfred/py-spy |
+
+## 已知“未使用最新大版本”的偏离（必须说明理由）
+
+| 项 | 实际 | 最新 | 原因 |
+|---|---|---|---|
+| bRPC 依赖的 protobuf / gflags / leveldb（C++） | Debian trixie 发行版包（protobuf 3.21.x） | protobuf v36.2（https://github.com/protocolbuffers/protobuf/releases） | bRPC 1.18.0 以发行版 protobuf 为基准；新版 protobuf C++ 强依赖 abseil 且 API 有破坏性变更，混用会导致 bRPC 编译失败。待 bRPC 官方支持后升级。 |
+| bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致 libstdc++ `__int128` 特化重复定义（box 实测报错），见 docker/brpc-base/Dockerfile 注释 |
