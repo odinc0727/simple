@@ -84,6 +84,8 @@ services:
       dockerfile: services/Dockerfile.brpc
       args: { SERVICE: promotion }
     image: simple/promotion:dev
+    cap_add: [SYS_PTRACE]          # 允许容器内 eu-stack/gdb 附加进程做线程转储
+    restart: unless-stopped
     command: ["--port=8002"]
     ports: ["127.0.0.1:8002:8002"]
     stop_grace_period: 20s
@@ -99,6 +101,8 @@ services:
       dockerfile: services/Dockerfile.brpc
       args: { SERVICE: pricing }
     image: simple/pricing:dev
+    cap_add: [SYS_PTRACE]
+    restart: unless-stopped
     command: ["--port=8001", "--promotion_addr=promotion:8002", "--promotion_timeout_ms=100"]
     ports: ["127.0.0.1:8001:8001"]
     depends_on:
@@ -119,6 +123,7 @@ services:
       dockerfile: services/Dockerfile.go
       args: { SERVICE: inventory }
     image: simple/inventory:dev
+    restart: unless-stopped
     environment:
       <<: *go-env
       DATABASE_URL: postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30
@@ -141,6 +146,7 @@ services:
       dockerfile: services/Dockerfile.go
       args: { SERVICE: order }
     image: simple/order:dev
+    restart: unless-stopped
     environment:
       <<: *go-env
       DATABASE_URL: postgres://order_svc:order_svc@postgres:5432/simple?application_name=order&pool_max_conns=40
@@ -162,6 +168,16 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+
+  # ---------------------------------------------------------------------------
+  # 压测（按需启用：--profile load）
+  # ---------------------------------------------------------------------------
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: ["load"]
+    volumes: ["../../loadtest:/scripts:ro"]
+    environment:
+      BASE_URL: http://order:8080
 
 volumes:
   pgdata: {}
