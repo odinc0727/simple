@@ -9,7 +9,8 @@
 //     4. 调存储函数 order_svc.place_order 在一个事务内写 订单 + 明细 + outbox(order.created)
 //     5. 第 4 步失败 → 补偿：调用 inventory.Release 释放预占（预占自带 TTL 作为最终兜底）
 //   - Outbox relay：把 order_svc.outbox 中的事件可靠投递到 RabbitMQ（publisher confirms）
-//   - 运维任务：定期归档已投递的 outbox 行（CALL ops.archive_published_outbox）
+//   - Kafka relay（M8，可选）：同一 outbox 再投递一份到 Kafka 主题 simple.order-events（分析 / CDC 旁路）
+//   - 运维任务：定期归档已投递的 outbox 行（CALL ops.archive_published_outbox_v2）
 //   - 消费 payment.succeeded / payment.failed（来自 C 语言 payment-adapter），推进订单 paid / cancelled
 //
 // 端口：
@@ -20,7 +21,8 @@
 //
 // 环境变量：DATABASE_URL、AMQP_URL、INVENTORY_ADDR、PRICING_ADDR、PRICING_TIMEOUT、INVENTORY_TIMEOUT、
 //
-//	RISK_ADDR、RISK_TIMEOUT、HTTP_ADDR、GRPC_ADDR、RELAY_INTERVAL、RELAY_BATCH、LOG_LEVEL、SHUTDOWN_TIMEOUT
+//	RISK_ADDR、RISK_TIMEOUT、HTTP_ADDR、GRPC_ADDR、RELAY_INTERVAL、RELAY_BATCH、LOG_LEVEL、SHUTDOWN_TIMEOUT、
+//	KAFKA_BROKERS（逗号分隔；为空则不启用 Kafka 旁路）
 package main
 
 import (
@@ -102,10 +104,22 @@ func main() {
 		platform.ReadinessCheck{Name: "postgres", Check: pool.Ping},
 		platform.ReadinessCheck{Name: "rabbitmq", Check: broker.Healthy},
 	)
-	registerHTTP(ops.Mux, svc, pool)
-
 	relayEvery, _ := time.ParseDuration(platform.Env("RELAY_INTERVAL", "200ms"))
 	relay := &outboxRelay{db: pool, broker: broker, interval: relayEvery, batch: 200}
+
+	// M8：KAFKA_BROKERS 非空时启用 Kafka 旁路 relay（不参与 /readyz：Kafka 故障不应摘掉下单流量）
+	var kr *kafkaRelay
+	cleanup := []func(){func() { _ = invConn.Close(); _ = priceConn.Close(); _ = riskConn.Close() }, broker.Close, pool.Close}
+	if brokers := platform.KafkaBrokers(platform.Env("KAFKA_BROKERS", "")); len(brokers) > 0 {
+		kr, err = newKafkaRelay(pool, brokers, relayEvery, 500)
+		if err != nil {
+			log.Error("kafka client", "err", err)
+			os.Exit(1)
+		}
+		cleanup = append([]func(){kr.Close}, cleanup...)
+		log.Info("kafka relay enabled", "brokers", brokers, "topic", platform.OrderEventsTopic)
+	}
+	registerHTTP(ops.Mux, svc, pool, kr)
 
 	app := &platform.App{
 		Name:     "order",
@@ -116,13 +130,16 @@ func main() {
 		Workers: []func(context.Context){
 			relay.Run,
 			relay.RunBacklogGauge,
-			func(ctx context.Context) { runArchiveJob(ctx, pool, time.Minute) },
+			func(ctx context.Context) { runArchiveJob(ctx, pool, time.Minute, kr != nil) },
 			func(ctx context.Context) {
 				broker.Consume(ctx, "order.payment-events", []string{"payment.succeeded", "payment.failed"}, 32, 4,
 					(&paymentConsumer{db: pool}).Handle)
 			},
 		},
-		Cleanup: []func(){func() { _ = invConn.Close(); _ = priceConn.Close(); _ = riskConn.Close() }, broker.Close, pool.Close, platform.FlushTracing(shutdownTracing)},
+		Cleanup: append(cleanup, platform.FlushTracing(shutdownTracing)),
+	}
+	if kr != nil {
+		app.Workers = append(app.Workers, kr.Run, kr.RunBacklogGauge)
 	}
 	if err := app.Run(); err != nil {
 		slog.Error("exited with error", "err", err)

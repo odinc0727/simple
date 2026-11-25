@@ -34,7 +34,7 @@ type placeOrderBody struct {
 	IdempotencyKey string `json:"idempotency_key"`
 }
 
-func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool) {
+func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool, kr *kafkaRelay) {
 	mux.HandleFunc("POST /v1/orders", func(w http.ResponseWriter, r *http.Request) {
 		var body placeOrderBody
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -80,6 +80,14 @@ func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool) {
 		if rows, err := db.Query(r.Context(), `SELECT * FROM ops.v_job_latest`); err == nil {
 			out["jobs"], _ = pgx.CollectRows(rows, pgx.RowToMap)
 		}
+		// Kafka 旁路（M8）：relay 状态 + 未投递到 Kafka 的积压
+		kafka := kr.Status()
+		if kr != nil {
+			if rows, err := db.Query(r.Context(), `SELECT * FROM ops.v_outbox_kafka_status`); err == nil {
+				kafka["backlog"], _ = pgx.CollectRows(rows, pgx.RowToMap)
+			}
+		}
+		out["kafka"] = kafka
 		platform.WriteJSON(w, http.StatusOK, out)
 	})
 }

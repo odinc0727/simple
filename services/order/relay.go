@@ -288,7 +288,8 @@ func (r *outboxRelay) refreshGauges(ctx context.Context) {
 }
 
 // runArchiveJob 每 interval 把 1 天前已投递的 outbox 行搬到按月分区的归档表，并记录到 ops.jobs。
-func runArchiveJob(ctx context.Context, db *pgxpool.Pool, interval time.Duration) {
+// requireKafka：启用 Kafka 旁路时，只归档 RabbitMQ 与 Kafka 都已投递的行（ops.archive_published_outbox_v2）。
+func runArchiveJob(ctx context.Context, db *pgxpool.Pool, interval time.Duration, requireKafka bool) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -299,7 +300,7 @@ func runArchiveJob(ctx context.Context, db *pgxpool.Pool, interval time.Duration
 		}
 		started := time.Now()
 		var moved int
-		err := db.QueryRow(ctx, `CALL ops.archive_published_outbox(interval '1 day', 0)`).Scan(&moved)
+		err := db.QueryRow(ctx, `CALL ops.archive_published_outbox_v2(interval '1 day', $1, 0)`, requireKafka).Scan(&moved)
 		st, detail := "succeeded", ""
 		if err != nil {
 			st, detail = "failed", err.Error()
