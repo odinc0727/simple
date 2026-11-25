@@ -72,7 +72,7 @@
 | graphql-yoga | 6.1.1 | https://the-guild.dev/graphql/yoga-server/docs |
 | @grpc/grpc-js | 1.14.7 | https://grpc.io/docs/languages/node/ |
 | @grpc/proto-loader | 0.8.1 | https://www.npmjs.com/package/@grpc/proto-loader |
-| @graphql-yoga/plugin-prometheus / prom-client | 7.1.1 / 15.1.3 | https://the-guild.dev/graphql/yoga-server/docs/features/monitoring |
+| @graphql-yoga/plugin-prometheus / @prometheus-io/client | 7.1.1 / **0.16.1**（`prom-client` 改名后的官方后继，Prometheus 子项目；插件对 `prom-client ^15` 的 peer 依赖用 npm `overrides` 指向同一个包，不再安装已弃用的 prom-client） | https://the-guild.dev/graphql/yoga-server/docs/features/monitoring ；https://github.com/prometheus/client_js ；https://docs.npmjs.com/cli/configuring-npm/package-json#overrides |
 | pg / @types/pg | 8.23.1 / 8.23.1 | https://node-postgres.com/ |
 | @opentelemetry/sdk-node、exporter-trace-otlp-grpc、instrumentation、instrumentation-http/-grpc | 0.301.2 | https://opentelemetry.io/docs/languages/js/ |
 | @opentelemetry/api / resources / semantic-conventions | 1.10.0 / 3.1.1 / 1.45.0 | 同上 |
@@ -99,7 +99,7 @@
 | bRPC 依赖的 protobuf / gflags / leveldb（C++） | Debian trixie 发行版包（protobuf 3.21.x） | protobuf v36.2（https://github.com/protocolbuffers/protobuf/releases） | bRPC 1.18.0 以发行版 protobuf 为基准；新版 protobuf C++ 强依赖 abseil 且 API 有破坏性变更，混用会导致 bRPC 编译失败。待 bRPC 官方支持后升级。 |
 | C++ 编译器（bRPC 服务） | GCC 15.3 | GCC 16.2 | box 实测：GCC 16.2 编译的 bRPC 1.18.0 在并发 HTTP/gRPC 请求下崩溃（`bthread sched_to itself!`、`Over dereferenced VRefId`）；GCC 15.3 同样压力（400 并发请求）稳定。待 bRPC 修复后切回 16。 |
 | bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致（GCC 15 不受影响，补丁保留以便升级） libstdc++ `__int128` 特化重复定义（box 实测报错），见 docker/brpc-base/Dockerfile 注释 |
-| prom-client（BFF） | 15.1.3（npm 标记 deprecated，建议迁移到 @prometheus-io/client） | @prometheus-io/client | `@graphql-yoga/plugin-prometheus` 7.1.1 的 peerDependency 仍是 `prom-client ^15`，换包会导致插件不可用 |
+| Apache Kafka（仅 K8S） | 4.3.2（Strimzi 1.3.1 管理） | 4.4.0（compose 使用） | Strimzi 1.3.1（核实时最新）支持的最高 Kafka 为 4.3.2；等 Strimzi 支持 4.4 后把 `kafka.yaml` 的 version / metadataVersion 一起升级 |
 | librabbitmq（payment-adapter） | 0.15（Debian trixie） | 0.18.1 | 使用发行版包避免自行编译；用到的 API（confirm select、basic.publish、heartbeat）在 0.15 中均已提供 |
 | Istio 安装方式 | istioctl 1.32.0（IstioOperator 文件） | Helm chart | 官方 Helm 仓库索引与 OCI 仓库在核实时（2026-11-25）尚无 1.32.0 chart |
 

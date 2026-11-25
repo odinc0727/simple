@@ -37,14 +37,16 @@ $ docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=
 - 路由 `graphql-loadtest`：`priority: 10`，`vars: [["http_x_loadtest_key", "~~", ".+"]]`（只有带头的请求命中）；
 - `key-auth`（header `x-loadtest-key`）→ 消费者 `loadtest`，`limit-count` 按 `consumer_name` 计数、上限 1,000,000；
 - 该路由 opentelemetry 采样率 1%（避免压测流量淹没 Tempo）；
-- 密钥 `loadtest-dev-only-key` **仅用于开发环境**，生产应放 Secret / 外部密钥管理并定期轮换。
+- 密钥不在仓库里：`scripts/gen-secrets.py` 生成 `LOADTEST_KEY`（`deploy/compose/.env`），`scripts/k8s-secrets.sh` 把它写入
+  `gateway/apisix-secrets`（APISIX 在 `apisix.yaml` 中以环境变量引用）与 `simple/k6-loadtest`（k6 Job 的环境变量）。
+  生产做法见 [docs/secrets.md](../secrets.md)。
 
 路由行为（实测）：
 
 ```console
 # 无 key，并发 50 发 100 个请求 → 普通路由限流
 13 × 200, 87 × 429
-# 正确 key → 100 × 200
+# 正确 key（-H "x-loadtest-key: $LOADTEST_KEY"，先 source deploy/compose/.env）→ 100 × 200
 # 错误 key → 401 {"message":"Invalid API key in request"}
 ```
 
@@ -60,6 +62,8 @@ $ kubectl -n simple logs -f job/k6-graphql
     checks_failed......: 0.00%   0 out of 12001
     http_req_duration..: avg=7.39ms med=5.99ms p(90)=11.48ms p(95)=13.71ms max=162.59ms
     http_reqs..........: 12001  199.9946/s
+# 2026-11-25（UTC-8）key 改由 Secret 注入、集群加入 Kafka 后重跑：12001 请求 0 失败，p95 23.29ms，
+#   placeOrder p95 34.36ms，products p95 23.36ms；之后 outbox 1097 = Kafka LOG-END 1097 = analytics inbox 1097
 $ kubectl -n simple delete job k6-graphql      # 重跑前删除（Job 不可变）
 ```
 

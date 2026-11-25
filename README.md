@@ -8,6 +8,7 @@ Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Gr
 - 版本清单与来源：[docs/VERSIONS.md](docs/VERSIONS.md)
 - 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测）
 - Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
+- 密钥治理（本地生成、K8S Secret、生产 External Secrets / Vault）：[docs/secrets.md](docs/secrets.md)
 - 当前进度：见 PLAN.md §9 里程碑；本 README 只记录**已实现且已验证**的内容
 
 ## 宿主机要求
@@ -23,8 +24,9 @@ Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Gr
 docker build -t simple/brpc-base:1.18.0 docker/brpc-base
 docker build -t simple/brpc-otel-base:1.18.0-otel1.30.0 docker/brpc-otel-base
 
-# 2) 启动全部服务（含数据库迁移）
-docker compose -f deploy/compose/compose.yaml up -d --build
+# 2) 启动全部服务（含数据库迁移）+ 可观测性。脚本先运行 scripts/gen-secrets.py 生成本地密钥
+#    （deploy/compose/.env，不提交；仓库中没有任何明文密码，见 docs/secrets.md），再 docker compose up -d --build --wait
+scripts/compose-up.sh --profile obs          # 不要可观测性时去掉 --profile obs（此时各服务 OTel SDK 关闭）
 docker compose -f deploy/compose/compose.yaml ps
 
 # 3) 数据库特性自检（uuidv7 / 向量 / 距离 / 触发器 / 外键 / RLS / 列权限 / 物化视图 / 分区）
@@ -36,11 +38,10 @@ scripts/smoke.sh
 scripts/smoke-graphql.sh                       # 经 BFF 的 GraphQL 冒烟（RLS、风控、taskStatus）
 WEB_URL=http://localhost:8088 npm --prefix services/web ci && npm --prefix services/web run e2e   # 浏览器 e2e（需本机 Chrome）
 
-# 5) 可观测性（Prometheus :9090，Grafana :3000 admin/admin，看板“simple 总览”；
-#    OTel Collector :4317/:4318 → Tempo :3200（链路）/ Loki :3100（日志，按 trace_id 关联））
-#    建议先于业务服务启动：box 环境中 collector 不存在时 DNS 会解析到出口代理的虚拟 IP，
-#    gRPC 导出器会一直连在错误地址上（导出 500），启动 obs 后需 restart order/inventory/notification/bff
-docker compose -f deploy/compose/compose.yaml --profile obs up -d
+# 5) 可观测性（Prometheus :9090，Grafana :3000 匿名只读 / admin 密码见 .env 的 GRAFANA_ADMIN_PASSWORD，
+#    看板“simple 总览”；OTel Collector :4317/:4318 → Tempo :3200（链路）/ Loki :3100（日志，按 trace_id 关联））
+#    第 2 步没带 obs 时，之后再运行 scripts/compose-up.sh --profile obs 即可：OTEL_SDK_DISABLED 由 true 变 false，
+#    Compose 重建业务服务，且按 depends_on 先起 Collector（原因见 compose.yaml 头部“启动顺序”）
 scripts/verify-tracing.sh   # 一次下单+支付，断言 10 个服务（含 C/C++、analytics）都在同一 trace 中有 span
 
 # 6) 压测（k6 容器）
@@ -69,8 +70,8 @@ scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/grap
 | bff | Node.js 26 / TypeScript 7 | 4000 | GraphQL（graphql-yoga），`x-customer-id` 身份 + RLS，推荐失败降级为空列表 |
 | web | React 19 / Vite 8（nginx） | 8088→8080 | 下单、订单时间线、任务状态（outbox/inbox） |
 | otel-collector / tempo / loki / grafana | — | 4317·4318 / 3200 / 3100 / 3000 | `obs` profile：链路、日志、看板 |
-| postgres | PostgreSQL 19 | 5432 | `postgres/postgres`（各服务角色密码=角色名，仅开发） |
-| rabbitmq | RabbitMQ 4.4 | 5672、15672（管理界面）、15692（指标） | `simple/simple` |
+| postgres | PostgreSQL 19 | 5432 | 超级用户 `postgres`，密码 `POSTGRES_PASSWORD`；各服务角色密码 `DB_PASSWORD_<ROLE>`（均在 `deploy/compose/.env`） |
+| rabbitmq | RabbitMQ 4.4 | 5672、15672（管理界面）、15692（指标） | 用户 `simple`，密码 `RABBITMQ_PASSWORD`（`deploy/compose/.env`） |
 
 ## 常用操作
 
