@@ -2,7 +2,7 @@
 # 所有 C++ bRPC 服务共用的多阶段 Dockerfile
 # =============================================================================
 # 构建（在仓库根目录作为 context）：
-#   docker build -f services/Dockerfile.brpc --build-arg SERVICE=pricing -t simple/pricing .
+#   docker build -f services/brpc.Dockerfile --build-arg SERVICE=pricing -t simple/pricing .
 # 阶段：
 #   build   ：基于 simple/brpc-base（GCC 15.3 + bRPC 1.18.0），生成 protobuf 代码并编译
 #   runtime ：debian:trixie-slim + 运行时动态库 + gdb/elfutils（线程转储用）

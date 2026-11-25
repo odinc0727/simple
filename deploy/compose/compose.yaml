@@ -81,7 +81,7 @@ services:
   promotion:
     build:
       context: ../..
-      dockerfile: services/Dockerfile.brpc
+      dockerfile: services/brpc.Dockerfile
       args: { SERVICE: promotion }
     image: simple/promotion:dev
     cap_add: [SYS_PTRACE]          # 允许容器内 eu-stack/gdb 附加进程做线程转储
@@ -98,7 +98,7 @@ services:
   pricing:
     build:
       context: ../..
-      dockerfile: services/Dockerfile.brpc
+      dockerfile: services/brpc.Dockerfile
       args: { SERVICE: pricing }
     image: simple/pricing:dev
     cap_add: [SYS_PTRACE]
@@ -120,7 +120,7 @@ services:
   inventory:
     build:
       context: ../..
-      dockerfile: services/Dockerfile.go
+      dockerfile: services/go.Dockerfile
       args: { SERVICE: inventory }
     image: simple/inventory:dev
     restart: unless-stopped
@@ -143,7 +143,7 @@ services:
   order:
     build:
       context: ../..
-      dockerfile: services/Dockerfile.go
+      dockerfile: services/go.Dockerfile
       args: { SERVICE: order }
     image: simple/order:dev
     restart: unless-stopped

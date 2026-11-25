@@ -1,6 +1,6 @@
 # =============================================================================
 # 所有 Go 服务共用的多阶段 Dockerfile（构建上下文：仓库根目录）
-#   docker build -f services/Dockerfile.go --build-arg SERVICE=order -t simple/order .
+#   docker build -f services/go.Dockerfile --build-arg SERVICE=order -t simple/order .
 # 文档：
 #   官方 Go 镜像：https://hub.docker.com/_/golang
 #   BuildKit 缓存挂载：https://docs.docker.com/build/cache/optimize/#use-cache-mounts
