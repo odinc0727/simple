@@ -1,0 +1,78 @@
+# 压测（k6）
+
+脚本（`loadtest/`，k6 `grafana/k6:2.4.0`，constant-arrival-rate 开环模型，
+https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/）：
+
+| 脚本 | 目标 | 流量 |
+| --- | --- | --- |
+| `order.js` | order REST（:8080） | 下单为主，验证 outbox / 消费链路在压力下的表现 |
+| `graphql.js` | BFF GraphQL（直连 `bff:4000` 或经 APISIX） | 60% 商品列表+相似推荐，30% 我的订单，10% 下单；5000 个压测用户；429 单独计数 |
+
+参数：`-e RATE=200 -e DURATION=60s -e BASE_URL=… -e LOADTEST_KEY=…`。
+
+## compose（实测）
+
+```console
+$ docker compose -f deploy/compose/compose.yaml --profile load run --rm \
+    -e BASE_URL=http://bff:4000 -e RATE=200 -e DURATION=30s k6 run --quiet /scripts/graphql.js
+  █ THRESHOLDS
+    http_req_duration{op:placeOrder}   ✓ 'p(95)<500' p(95)=12.53ms
+    http_req_duration{op:products}     ✓ 'p(95)<300' p(95)=10.95ms
+    http_req_failed{expected_response:true} ✓ 'rate<0.01' rate=0.00%
+    checks_succeeded...: 100.00% 6001 out of 6001
+    http_req_duration..: avg=6ms med=2.94ms p(90)=6.36ms p(95)=10.35ms max=236.52ms
+    http_reqs..........: 6001   200.001001/s
+
+$ docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=300 -e DURATION=30s k6 run /scripts/order.js
+# 实测（C/C++ 埋点接入后）：18002 请求，0% 失败，p95 6ms，order_place p95 8.81ms，C/C++ 服务无重启
+```
+
+## K8S：集群内 Job，经 APISIX + 免限流消费者（实测）
+
+为什么在集群内跑：从宿主机经 kind 端口映射压测，瓶颈常在 docker-proxy / NodePort，而不是被测系统。
+
+为什么需要"免限流消费者"：APISIX 普通 GraphQL 路由按客户端 IP 限流（limit-req / limit-count），
+集群内 k6 只有一个 Pod IP，会被很快限到 ~20 rps。`deploy/k8s/gateway/apisix.yaml` 中：
+
+- 路由 `graphql-loadtest`：`priority: 10`，`vars: [["http_x_loadtest_key", "~~", ".+"]]`（只有带头的请求命中）；
+- `key-auth`（header `x-loadtest-key`）→ 消费者 `loadtest`，`limit-count` 按 `consumer_name` 计数、上限 1,000,000；
+- 该路由 opentelemetry 采样率 1%（避免压测流量淹没 Tempo）；
+- 密钥 `loadtest-dev-only-key` **仅用于开发环境**，生产应放 Secret / 外部密钥管理并定期轮换。
+
+路由行为（实测）：
+
+```console
+# 无 key，并发 50 发 100 个请求 → 普通路由限流
+13 × 200, 87 × 429
+# 正确 key → 100 × 200
+# 错误 key → 401 {"message":"Invalid API key in request"}
+```
+
+运行 Job：
+
+```console
+$ kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/loadtest | kubectl apply -f -
+$ kubectl -n simple logs -f job/k6-graphql
+  █ THRESHOLDS
+    http_req_duration{op:placeOrder}   ✓ 'p(95)<500' p(95)=24.08ms
+    http_req_duration{op:products}     ✓ 'p(95)<300' p(95)=11.23ms
+    http_req_failed{expected_response:true} ✓ 'rate<0.01' rate=0.00%
+    checks_failed......: 0.00%   0 out of 12001
+    http_req_duration..: avg=7.39ms med=5.99ms p(90)=11.48ms p(95)=13.71ms max=162.59ms
+    http_reqs..........: 12001  199.9946/s
+$ kubectl -n simple delete job k6-graphql      # 重跑前删除（Job 不可变）
+```
+
+（`--load-restrictor LoadRestrictionsNone`：Job 通过 configMapGenerator 引用仓库根目录 `loadtest/graphql.js`，
+默认的 kustomize 安全限制不允许引用 kustomization 目录之外的文件。）
+
+Job 的 Pod 设置 `sidecar.istio.io/inject: "false"`：压测客户端不进网格，避免 sidecar 占用 CPU 干扰结果、
+以及 Job 结束后 sidecar 不退出导致 Job 不完成。
+
+## 观察什么
+
+- Grafana（compose :3000 / kind :13000）"simple 总览"：QPS、p95、错误率、降级计数、outbox 积压；
+- `outbox_oldest_pending_age_seconds`：压测时应保持在秒级，持续增长说明 relay / broker 跟不上；
+- RabbitMQ 队列深度：`scripts/dlq.sh list`（consumers 与 messages）；
+- Envoy：`kubectl exec <pod> -c istio-proxy -- pilot-agent request GET stats | grep -E 'overflow|outlier'`；
+- 压测后跑一次 `scripts/smoke.sh` 确认功能正常。
