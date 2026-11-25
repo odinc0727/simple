@@ -22,7 +22,9 @@ spec:
           image: simple/pricing:dev
           imagePullPolicy: IfNotPresent
           args: ["--port=8001", "--promotion_addr=promotion:8002"]
-          env:
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-http-env }
           ports:
             - { name: grpc, containerPort: 8001 }
           securityContext:

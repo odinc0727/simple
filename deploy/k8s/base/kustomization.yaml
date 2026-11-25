@@ -28,3 +28,14 @@ configMapGenerator:
     files:
       - rabbitmq.conf=../../compose/rabbitmq/rabbitmq.conf
       - definitions.json=../../compose/rabbitmq/definitions.json
+  # OpenTelemetry SDK 环境变量（规范：https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/ ）
+  #   otel-env：Go / Python / Node（OTLP/gRPC :4317）；otel-http-env：C++ / C（只实现 OTLP/HTTP，给完整 traces URL）
+  #   base 中默认关闭，overlays/kind 以 behavior: merge 打开
+  - name: otel-env
+    literals:
+      - OTEL_SDK_DISABLED=true
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector.observability:4317
+  - name: otel-http-env
+    literals:
+      - OTEL_SDK_DISABLED=true
+      - OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://otel-collector.observability:4318/v1/traces

@@ -21,13 +21,14 @@ spec:
         - name: inventory
           image: simple/inventory:dev
           imagePullPolicy: IfNotPresent
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-env }
           env:
             - name: LOG_LEVEL
               value: "info"
             - name: SHUTDOWN_TIMEOUT
               value: "20s"
-            - name: OTEL_SDK_DISABLED
-              value: "true"
             - name: DATABASE_URL
               value: "postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30"
             - name: AMQP_URL

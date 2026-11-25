@@ -22,7 +22,9 @@ spec:
           image: simple/promotion:dev
           imagePullPolicy: IfNotPresent
           args: ["--port=8002"]
-          env:
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-http-env }
           ports:
             - { name: tcp-brpc, containerPort: 8002 }
           securityContext:

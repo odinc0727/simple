@@ -21,6 +21,9 @@ spec:
         - name: payment-adapter
           image: simple/payment-adapter:dev
           imagePullPolicy: IfNotPresent
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-http-env }
           env:
             - name: DATABASE_URL
               value: "postgresql://payment_svc:payment_svc@postgres:5432/simple?application_name=payment-adapter"

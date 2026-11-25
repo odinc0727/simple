@@ -21,6 +21,9 @@ spec:
         - name: bff
           image: simple/bff:dev
           imagePullPolicy: IfNotPresent
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-env }
           env:
             - name: DATABASE_URL
               value: "postgresql://bff_reader:bff_reader@postgres:5432/simple?application_name=bff"
@@ -34,8 +37,6 @@ spec:
               value: "http://payment-adapter:8080"
             - name: PAYMENT_HMAC_SECRET
               value: "dev-only-secret"
-            - name: OTEL_SDK_DISABLED
-              value: "true"
           ports:
             - { name: http, containerPort: 4000 }
           resources:

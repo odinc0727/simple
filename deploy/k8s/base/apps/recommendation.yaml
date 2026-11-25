@@ -22,6 +22,9 @@ spec:
           image: simple/recommendation:dev
           imagePullPolicy: IfNotPresent
           args: ["--port=8004", "--pg_pool_size=4"]
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-http-env }
           env:
             - name: DATABASE_URL
               value: "postgresql://recommendation_svc:recommendation_svc@postgres:5432/simple?application_name=recommendation"
