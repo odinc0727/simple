@@ -3,11 +3,17 @@
  */
 const env = (k: string, d: string): string => process.env[k] ?? d;
 const num = (k: string, d: number): number => Number(process.env[k] ?? d);
+/** 必填的密钥类变量：没有默认值，缺失时启动即失败（fail fast），避免用公开的开发密钥运行 */
+const required = (k: string): string => {
+  const v = process.env[k];
+  if (v === undefined || v === '') throw new Error(`environment variable ${k} is required (see scripts/gen-secrets.py)`);
+  return v;
+};
 
 export const config = {
   port: num('PORT', 4000),
   /** bff_reader：只读角色，订单数据受 RLS 约束（见 db/migrations/0005、0013） */
-  databaseUrl: env('DATABASE_URL', 'postgresql://bff_reader:bff_reader@postgres:5432/simple?application_name=bff'),
+  databaseUrl: env('DATABASE_URL', 'postgresql://bff_reader@postgres:5432/simple?application_name=bff'),
   pgPoolMax: num('PG_POOL_MAX', 10),
   /** gRPC 目标：grpc-js 支持 dns:/// 解析，https://github.com/grpc/grpc/blob/master/doc/naming.md */
   orderAddr: env('ORDER_ADDR', 'dns:///order:9090'),
@@ -18,7 +24,8 @@ export const config = {
   /** 演示用“模拟支付”：BFF 代替支付渠道对 payment-adapter 发起带 HMAC 签名的回调。生产必须关闭。 */
   paymentSimulator: env('PAYMENT_SIMULATOR', 'false') === 'true',
   paymentAdapterUrl: env('PAYMENT_ADAPTER_URL', 'http://payment-adapter:8080'),
-  paymentHmacSecret: env('PAYMENT_HMAC_SECRET', 'dev-only-secret'),
+  /** 仅模拟支付时需要；密钥由 scripts/gen-secrets.py 生成，经环境变量注入 */
+  paymentHmacSecret: env('PAYMENT_SIMULATOR', 'false') === 'true' ? required('PAYMENT_HMAC_SECRET') : '',
   /** 收到 SIGTERM 后先把 /readyz 置为失败，等待负载均衡摘流量，再关闭监听 */
   shutdownDrainMs: num('SHUTDOWN_DRAIN_MS', 3000),
 } as const;

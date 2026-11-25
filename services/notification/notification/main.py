@@ -63,9 +63,10 @@ type Json = dict[str, Any]  # PEP 695 类型别名语法（Python 3.12+）
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql://notification_svc:notification_svc@postgres:5432/simple?application_name=notification",
+    "postgresql://notification_svc@postgres:5432/simple?application_name=notification",
 )
-AMQP_URL = os.getenv("AMQP_URL", "amqp://simple:simple@rabbitmq:5672/")
+# 默认值不含密码：密码由 scripts/gen-secrets.py 生成并经环境变量注入（compose .env / K8S Secret）
+AMQP_URL = os.getenv("AMQP_URL", "amqp://simple@rabbitmq:5672/")
 CONNECT_TIMEOUT = float(os.getenv("AMQP_CONNECT_TIMEOUT_SECONDS", "10"))
 HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
 PREFETCH = int(os.getenv("PREFETCH", "32"))

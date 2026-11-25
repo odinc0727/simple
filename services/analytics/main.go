@@ -61,7 +61,7 @@ func main() {
 	shutdownTracing := platform.InitTracing(ctx, "analytics")
 
 	pool, err := platform.NewPool(ctx, platform.Env("DATABASE_URL",
-		"postgres://analytics_svc:analytics_svc@postgres:5432/simple?application_name=analytics"))
+		"postgres://analytics_svc@postgres:5432/simple?application_name=analytics"))
 	if err != nil {
 		log.Error("postgres unavailable", "err", err)
 		os.Exit(1)

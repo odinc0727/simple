@@ -155,7 +155,8 @@ int main(int argc, char* argv[]) {
     std::string dsn = FLAGS_pg_dsn;
     if (dsn.empty()) {
         const char* env = std::getenv("DATABASE_URL");
-        dsn = env != nullptr ? env : "postgresql://recommendation_svc:recommendation_svc@postgres:5432/simple";
+        // 默认 DSN 不含密码：密码由 scripts/gen-secrets.py 生成，经 DATABASE_URL 注入
+        dsn = env != nullptr ? env : "postgresql://recommendation_svc@postgres:5432/simple";
     }
     PgPool pool(dsn, FLAGS_pg_pool_size);
 

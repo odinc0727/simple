@@ -35,12 +35,12 @@ func main() {
 	shutdownTracing := platform.InitTracing(ctx, "inventory")
 
 	pool, err := platform.NewPool(ctx, platform.Env("DATABASE_URL",
-		"postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30"))
+		"postgres://inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30"))
 	if err != nil {
 		log.Error("postgres unavailable", "err", err)
 		os.Exit(1)
 	}
-	broker, err := platform.NewBroker(ctx, platform.Env("AMQP_URL", "amqp://simple:simple@rabbitmq:5672/"), "inventory")
+	broker, err := platform.NewBroker(ctx, platform.Env("AMQP_URL", "amqp://simple@rabbitmq:5672/"), "inventory")
 	if err != nil {
 		log.Error("rabbitmq unavailable", "err", err)
 		os.Exit(1)

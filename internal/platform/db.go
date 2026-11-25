@@ -12,7 +12,9 @@ import (
 
 // NewPool 创建 pgx 连接池，并在启动阶段带退避重试直到数据库可用（容器编排中依赖可能晚于本服务就绪）。
 //
-// dsn 示例：postgres://order_svc:order_svc@postgres:5432/simple?pool_max_conns=20&application_name=order
+// dsn 示例：postgres://order_svc:<密码>@postgres:5432/simple?pool_max_conns=20&application_name=order
+// 密码由 scripts/gen-secrets.py 生成（compose：deploy/compose/.env；K8S：Secret simple-secrets），
+// 代码里的默认 DSN 不含密码——未注入密码时连接直接认证失败，而不是悄悄用一个公开的开发密码。
 // 连接串参数：https://pkg.go.dev/github.com/jackc/pgx/v5/pgxpool#ParseConfig
 // application_name 会出现在 pg_stat_activity 中，便于定位慢 SQL 来源。
 func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {

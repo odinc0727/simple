@@ -317,15 +317,22 @@ static void on_completed(void *cls, struct MHD_Connection *c, void **req_cls, en
 
 int main(void) {
     g_cfg = (struct config){
-        .database_url = env_or("DATABASE_URL", "postgresql://payment_svc:payment_svc@postgres:5432/simple?application_name=payment-adapter"),
+        .database_url = env_or("DATABASE_URL", "postgresql://payment_svc@postgres:5432/simple?application_name=payment-adapter"),
         .amqp_host = env_or("AMQP_HOST", "rabbitmq"),
         .amqp_port = atoi(env_or("AMQP_PORT", "5672")),
         .amqp_user = env_or("AMQP_USER", "simple"),
-        .amqp_pass = env_or("AMQP_PASS", "simple"),
-        .hmac_secret = env_or("PAYMENT_HMAC_SECRET", "dev-only-secret"),
+        .amqp_pass = env_or("AMQP_PASS", ""),               /* 无默认密码：由 Secret / .env 注入 */
+        .hmac_secret = env_or("PAYMENT_HMAC_SECRET", ""),
         .http_port = atoi(env_or("HTTP_PORT", "8080")),
         .relay_interval_ms = atoi(env_or("RELAY_INTERVAL_MS", "200")),
     };
+
+    /* 回调验签密钥必须显式注入（scripts/gen-secrets.py 生成；K8S 中来自 Secret simple-secrets）。
+     * 不提供默认值：空密钥会让任何人都能伪造“支付成功”回调，宁可启动失败（fail fast）。 */
+    if (g_cfg.hmac_secret[0] == '\0') {
+        log_json("ERROR", "PAYMENT_HMAC_SECRET is required", nullptr);
+        return 1;
+    }
 
     /* 屏蔽信号，由主线程 sigwait 同步处理（避免在异步信号处理函数中做复杂操作） */
     sigset_t set;
