@@ -72,6 +72,20 @@ void log_json(const char *level, const char *msg, const char *kv_fmt, ...) {
     fflush(stdout);
 }
 
+/* 从 W3C traceparent（00-<32 hex trace-id>-<16 hex span-id>-<2 hex flags>）取出 trace-id，
+ * 写进日志的 trace_id 字段，使 Loki 中本服务的日志也能与 Tempo 链路关联。
+ * 只接受十六进制字符（同时避免把不可信输入拼进 JSON）。https://www.w3.org/TR/trace-context/#traceparent-header */
+static bool trace_id_of(const char *tp, char out[static 33]) {
+    if (tp == nullptr || strlen(tp) != 55 || tp[2] != '-' || tp[35] != '-' || tp[52] != '-') return false;
+    for (int i = 0; i < 32; i++) {
+        char ch = tp[3 + i];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+        out[i] = ch;
+    }
+    out[32] = '\0';
+    return true;
+}
+
 /* ---------------------------------------------------------------------------
  * 每个 MHD 工作线程持有一条自己的数据库连接（thread_local，C23 关键字），无需加锁
  * ------------------------------------------------------------------------- */
@@ -220,8 +234,12 @@ static enum MHD_Result handle_callback(struct MHD_Connection *c, const struct re
     } else {
         bool created = PQgetvalue(res, 0, 1)[0] == 't';
         if (!created) atomic_fetch_add(&g_metrics.callbacks_duplicate, 1);
-        log_json("INFO", "payment recorded", "\"order_id\":\"%s\",\"payment_id\":\"%s\",\"status\":\"%s\",\"duplicate\":%s",
-                 order_id, PQgetvalue(res, 0, 0), status, created ? "false" : "true");
+        char tid[33] = "";
+        bool has_tid = trace_id_of(traceparent, tid);
+        log_json("INFO", "payment recorded",
+                 "\"order_id\":\"%s\",\"payment_id\":\"%s\",\"status\":\"%s\",\"duplicate\":%s%s%s%s",
+                 order_id, PQgetvalue(res, 0, 0), status, created ? "false" : "true",
+                 has_tid ? ",\"trace_id\":\"" : "", tid, has_tid ? "\"" : "");
         ret = reply_json(c, MHD_HTTP_OK,
                          json_pack("{s:s, s:b}", "payment_id", PQgetvalue(res, 0, 0), "duplicate", !created));
     }
