@@ -1,5 +1,9 @@
 # =============================================================================
-# 集群内可观测性栈（仅本地演示：单副本 + emptyDir，重启即丢数据）
+# 集群内可观测性栈（仅本地演示：单副本；Tempo / Loki / Grafana 数据放在 PVC 上，Pod 重建不丢数据）
+#   PVC 由 kind 默认 StorageClass standard（rancher local-path-provisioner，节点本地目录）动态供给：
+#     https://kind.sigs.k8s.io/docs/user/configuration/  https://github.com/rancher/local-path-provisioner
+#   ReadWriteOnce 卷 → Deployment 用 Recreate 策略，避免滚动更新时新旧 Pod 同时写同一份 TSDB / WAL
+#     https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#recreate-deployment
 #   OTel Collector 0.166.0（DaemonSet）· Tempo 3.1.1 · Loki 3.7.10 · Grafana 13.3.2
 # 命名空间 observability 不注入 sidecar：网格内的应用访问非网格服务时，Istio 自动回落为明文
 #   https://istio.io/latest/docs/tasks/security/authentication/mtls-migration/
@@ -62,6 +66,17 @@ spec:
     - { name: grpc-otlp, port: 4317, targetPort: 4317, appProtocol: grpc }
     - { name: http-otlp, port: 4318, targetPort: 4318 }
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: tempo-data
+  labels: { app: tempo }
+spec:
+  accessModes: [ReadWriteOnce]
+  # 不写 storageClassName → 使用集群默认 StorageClass（kind：standard）
+  #   https://kubernetes.io/docs/concepts/storage/persistent-volumes/#persistentvolumeclaims
+  resources: { requests: { storage: 2Gi } }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -69,6 +84,7 @@ metadata:
   labels: { app: tempo }
 spec:
   replicas: 1
+  strategy: { type: Recreate }
   selector: { matchLabels: { app: tempo } }
   template:
     metadata:
@@ -98,7 +114,7 @@ spec:
         - name: conf
           configMap: { name: tempo-config }
         - name: data
-          emptyDir: {}
+          persistentVolumeClaim: { claimName: tempo-data }
 ---
 apiVersion: v1
 kind: Service
@@ -110,6 +126,17 @@ spec:
     - { name: http, port: 3200, targetPort: 3200 }
     - { name: grpc-otlp, port: 4317, targetPort: 4317, appProtocol: grpc }
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: loki-data
+  labels: { app: loki }
+spec:
+  accessModes: [ReadWriteOnce]
+  # 不写 storageClassName → 使用集群默认 StorageClass（kind：standard）
+  #   https://kubernetes.io/docs/concepts/storage/persistent-volumes/#persistentvolumeclaims
+  resources: { requests: { storage: 2Gi } }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -117,6 +144,7 @@ metadata:
   labels: { app: loki }
 spec:
   replicas: 1
+  strategy: { type: Recreate }
   selector: { matchLabels: { app: loki } }
   template:
     metadata:
@@ -145,7 +173,7 @@ spec:
         - name: conf
           configMap: { name: loki-config }
         - name: data
-          emptyDir: {}
+          persistentVolumeClaim: { claimName: loki-data }
 ---
 apiVersion: v1
 kind: Service
@@ -156,6 +184,17 @@ spec:
   ports:
     - { name: http, port: 3100, targetPort: 3100 }
 ---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: grafana-data
+  labels: { app: grafana }
+spec:
+  accessModes: [ReadWriteOnce]
+  # 不写 storageClassName → 使用集群默认 StorageClass（kind：standard）
+  #   https://kubernetes.io/docs/concepts/storage/persistent-volumes/#persistentvolumeclaims
+  resources: { requests: { storage: 512Mi } }
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -163,11 +202,15 @@ metadata:
   labels: { app: grafana }
 spec:
   replicas: 1
+  strategy: { type: Recreate }
   selector: { matchLabels: { app: grafana } }
   template:
     metadata:
       labels: { app: grafana }
     spec:
+      # 官方镜像以 uid 472 运行；fsGroup 让 PVC 目录对其可写
+      #   https://grafana.com/docs/grafana/latest/setup-grafana/installation/docker/#run-grafana-container-with-persistent-storage
+      securityContext: { fsGroup: 472 }
       containers:
         - name: grafana
           image: grafana/grafana:13.3.2
@@ -183,6 +226,8 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 128Mi }
           volumeMounts:
+            # /var/lib/grafana：SQLite 数据库（用户、手工创建的看板、告警状态）等
+            - { name: data, mountPath: /var/lib/grafana }
             - { name: datasources, mountPath: /etc/grafana/provisioning/datasources }
             - { name: dashboard-provider, mountPath: /etc/grafana/provisioning/dashboards }
             - { name: dashboards, mountPath: /var/lib/grafana/dashboards }
@@ -193,6 +238,8 @@ spec:
           configMap: { name: grafana-dashboard-provider }
         - name: dashboards
           configMap: { name: grafana-dashboards }
+        - name: data
+          persistentVolumeClaim: { claimName: grafana-data }
 ---
 apiVersion: v1
 kind: Service
