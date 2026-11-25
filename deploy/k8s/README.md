@@ -215,8 +215,25 @@ Kafka broker 与 Kafka Exporter 通过 Pod 注解被 `kubernetes-pods` 任务抓
 见 [docs/runbooks/load-testing.md](../../docs/runbooks/load-testing.md)（实测 200 rps × 60s，12001 请求 0 失败，p95 13.71ms）
 与 [docs/runbooks/thread-dumps.md](../../docs/runbooks/thread-dumps.md)（`kubectl debug` 临时容器 + gdb / py-spy）。
 
-## 11. 未验证 / 限制
+## 11. 观测数据持久化（PVC）
 
-- 观测组件存储为 emptyDir，Pod 重建即丢数据；生产应使用对象存储（Tempo/Loki）与持久卷。
+Tempo（`tempo-data` 2Gi，/var/tempo：WAL + 块）、Loki（`loki-data` 2Gi，/loki）、Grafana（`grafana-data` 512Mi，/var/lib/grafana）
+与 Prometheus（chart `server.persistentVolume`，4Gi）都使用 kind 默认 StorageClass `standard`（local-path）动态供给的 PVC；
+RWO 卷配合 `strategy: Recreate`。
+
+```bash
+kubectl get pvc -n observability; kubectl get pvc -n monitoring        # 实测：4 个 PVC 均 Bound（standard）
+# 先写入数据：跑一次 verify-tracing 拿到 trace_id，在 Grafana 建一个文件夹，记下当前时间 T0 的指标值
+kubectl -n observability delete pod -l 'app in (tempo,loki,grafana)'
+kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
+# 重建后再查：Tempo /api/v2/traces/<trace_id>、Loki {service_name=~".+"} |= "<trace_id>"、Grafana /api/folders、
+#   Prometheus query?time=T0
+```
+实测（2026-11-25，UTC-8）：重建前 trace `b2e4ee65…` 写入，删除 4 个 Pod 后：Prometheus 在 T0 的 `sum(analytics_events_total)`
+仍为 1217；Tempo 仍返回该 trace 的 67 个 span；Loki 仍查到 5 行带该 trace_id 的日志；Grafana 手工创建的文件夹仍在。
+
+## 12. 未验证 / 限制
+
+- 观测组件已改用 PVC（见第 10 节后的“观测数据持久化”），但仍是单副本 + 节点本地盘（local-path）；生产应让 Tempo / Loki 使用对象存储、Prometheus 用远端存储或 Thanos / Mimir。
 - APISIX 压测消费者密钥 `loadtest-dev-only-key` 明文提交，仅限开发环境。
 - PostgreSQL / RabbitMQ 为单实例 StatefulSet，仅供演示；生产建议使用 CloudNativePG、RabbitMQ Cluster Operator。
