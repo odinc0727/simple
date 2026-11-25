@@ -179,6 +179,39 @@ services:
     environment:
       BASE_URL: http://order:8080
 
+  # ---------------------------------------------------------------------------
+  # 可观测性（按需启用：--profile obs）
+  #   Prometheus http://localhost:9090  （Alerts 页查看告警规则）
+  #   Grafana    http://localhost:3000  （admin/admin，看板 “simple 总览”）
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: ["obs"]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-lifecycle          # 允许 POST /-/reload 热加载配置
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports: ["127.0.0.1:9090:9090"]
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    profiles: ["obs"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin   # 仅本地
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [prometheus]
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    profiles: ["obs"]
+    environment:
+      DATA_SOURCE_NAME: postgresql://postgres:postgres@postgres:5432/simple?sslmode=disable
+
 volumes:
   pgdata: {}
   rabbitdata: {}

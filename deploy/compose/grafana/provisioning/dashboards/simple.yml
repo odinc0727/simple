@@ -1,0 +1,8 @@
+# Grafana 看板自动加载：https://grafana.com/docs/grafana/latest/administration/provisioning/#dashboards
+apiVersion: 1
+providers:
+  - name: simple
+    folder: simple
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

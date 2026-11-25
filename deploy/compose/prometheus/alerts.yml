@@ -1,0 +1,36 @@
+# =============================================================================
+# 告警规则（compose 环境只在 Prometheus UI 的 Alerts 页查看；集群环境接 Alertmanager）
+# 规则文档：https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+# =============================================================================
+groups:
+  - name: simple
+    rules:
+      - alert: OutboxBacklog
+        expr: outbox_oldest_pending_age_seconds > 30
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "outbox 最老待投递消息已等待 {{ $value }}s（RabbitMQ 不可用或 relay 卡住？）"
+      - alert: OutboxDeadMessages
+        expr: outbox_messages{status="dead"} > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "存在超过重试上限的 outbox 消息，需要人工处理"
+      - alert: DeadLetterQueueNotEmpty
+        expr: sum by (queue) (rabbitmq_queue_messages{queue=~".*\\.dlq"}) > 0
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "死信队列 {{ $labels.queue }} 有 {{ $value }} 条消息"
+      - alert: OrderDegradationHigh
+        expr: sum(rate(order_degraded_total[1m])) / clamp_min(sum(rate(order_place_total[1m])), 1) > 0.1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "超过 10% 的订单发生计价降级"
+      - alert: ServiceDown
+        expr: up == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.job }}/{{ $labels.instance }} 抓取失败"
