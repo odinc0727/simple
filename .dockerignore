@@ -1,0 +1,8 @@
+# 构建上下文排除项（仓库根目录作为上下文的镜像：Go / bRPC / BFF）
+#   https://docs.docker.com/build/concepts/context/#dockerignore-files
+.git
+**/node_modules
+**/dist
+**/_build
+diagnostics/out
+loadtest/results

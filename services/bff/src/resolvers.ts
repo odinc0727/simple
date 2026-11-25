@@ -1,0 +1,210 @@
+/**
+ * Resolver 实现。错误处理约定：
+ *   - 业务错误抛 GraphQLError，并在 extensions.code 给出机器可读的错误码（前端据此展示）
+ *     https://the-guild.dev/graphql/yoga-server/docs/features/error-masking
+ *   - 非预期错误由 Yoga 的 error masking 统一隐藏细节（只记录日志），避免泄漏内部信息
+ * 降级：推荐服务失败 → similar 返回 []，计数 bff_degraded_total{reason="recommendation_unavailable"}
+ */
+import { createHmac, randomUUID } from 'node:crypto';
+import { GraphQLError } from 'graphql';
+import { Counter } from 'prom-client';
+import { config } from './config.js';
+import { query, withCustomer } from './db.js';
+import { grpc, orderClient, recommendationClient, unary, type OrderMsg, type SimilarMsg } from './grpc.js';
+import { log } from './log.js';
+
+export interface Ctx {
+  customerId: string | null;
+}
+
+const degraded = new Counter({
+  name: 'bff_degraded_total',
+  help: 'BFF 降级次数（按原因）',
+  labelNames: ['reason'] as const,
+});
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function requireCustomer(ctx: Ctx): string {
+  if (!ctx.customerId || !UUID.test(ctx.customerId)) {
+    throw new GraphQLError('missing or invalid x-customer-id header', { extensions: { code: 'UNAUTHENTICATED' } });
+  }
+  return ctx.customerId;
+}
+
+/** gRPC 状态码 → GraphQL 错误码（https://grpc.io/docs/guides/status-codes/） */
+function fromGrpc(err: unknown): GraphQLError {
+  const e = err as grpc.ServiceError;
+  const map: Partial<Record<grpc.status, string>> = {
+    [grpc.status.INVALID_ARGUMENT]: 'BAD_USER_INPUT',
+    [grpc.status.NOT_FOUND]: 'NOT_FOUND',
+    [grpc.status.FAILED_PRECONDITION]: 'INSUFFICIENT_STOCK',
+    [grpc.status.PERMISSION_DENIED]: 'RISK_REJECTED',
+    [grpc.status.RESOURCE_EXHAUSTED]: 'RATE_LIMITED',
+    [grpc.status.UNAVAILABLE]: 'UNAVAILABLE',
+    [grpc.status.DEADLINE_EXCEEDED]: 'TIMEOUT',
+  };
+  const code = map[e.code] ?? 'INTERNAL';
+  if (code === 'INTERNAL') log.error('order rpc failed', { grpc_code: e.code, err: e.details });
+  return new GraphQLError(code === 'INTERNAL' ? 'internal error' : e.details, { extensions: { code } });
+}
+
+interface ProductRow { id: string; sku: string; name: string; category: string; price_cents: string; available: string }
+const PRODUCT_SQL = `
+  SELECT p.id, p.sku, p.name, p.category, p.price_cents, coalesce(sum(s.available), 0) AS available
+    FROM catalog.products p
+    LEFT JOIN ops.v_stock_levels s ON s.sku = p.sku
+   WHERE p.active %s
+   GROUP BY p.id
+   ORDER BY p.sku`;
+const toProduct = (r: ProductRow) => ({
+  id: r.id, sku: r.sku, name: r.name, category: r.category,
+  priceCents: Number(r.price_cents), available: Number(r.available),
+});
+
+async function loadOrder(ctx: Ctx, id: string) {
+  const customerId = requireCustomer(ctx);
+  if (!UUID.test(id)) throw new GraphQLError('invalid order id', { extensions: { code: 'BAD_USER_INPUT' } });
+  let res: { order: OrderMsg };
+  try {
+    res = await unary(orderClient, 'getOrder', { orderId: id }, config.orderTimeoutMs);
+  } catch (e) {
+    if ((e as grpc.ServiceError).code === grpc.status.NOT_FOUND) return null;
+    throw fromGrpc(e);
+  }
+  // 归属校验：订单服务的 GetOrder 是内部接口，不做客户隔离，由 BFF 保证只能看自己的订单
+  if (res.order.customerId !== customerId) return null;
+  return toOrder(res.order);
+}
+
+const toOrder = (o: OrderMsg) => ({
+  id: o.orderId, customerId: o.customerId, status: o.status,
+  subtotalCents: Number(o.subtotalCents), discountCents: Number(o.discountCents), totalCents: Number(o.totalCents),
+  pricingDegraded: o.pricingDegraded, createdAt: o.createdAt,
+  items: o.items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPriceCents: Number(i.unitPriceCents) })),
+});
+
+export const resolvers = {
+  Query: {
+    customers: async () =>
+      query<{ id: string; name: string; tier: string }>(
+        // 仅用于演示环境切换客户：只列出种子客户，不列 5000 个压测客户
+        `SELECT id, name, tier FROM catalog.customers WHERE id <= '019abb00-0000-7000-8000-ffffffffffff' ORDER BY id`),
+    products: async () => (await query<ProductRow>(PRODUCT_SQL.replace('%s', ''))).map(toProduct),
+    product: async (_: unknown, { id }: { id: string }) => {
+      if (!UUID.test(id)) return null;
+      const rows = await query<ProductRow>(PRODUCT_SQL.replace('%s', 'AND p.id = $1'), [id]);
+      return rows[0] ? toProduct(rows[0]) : null;
+    },
+    order: async (_: unknown, { id }: { id: string }, ctx: Ctx) => loadOrder(ctx, id),
+    myOrders: async (_: unknown, { limit }: { limit: number }, ctx: Ctx) => {
+      const customerId = requireCustomer(ctx);
+      const rows = await withCustomer(customerId, (c) =>
+        c.query<{ id: string; status: string; total_cents: string; item_count: string; created_at: Date }>(
+          // v_order_summary 是 security_invoker 视图 → orders 的 RLS 生效，只返回当前客户的订单
+          `SELECT id, status, total_cents, item_count, created_at FROM order_svc.v_order_summary
+            ORDER BY created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 50)]));
+      return rows.rows.map((r) => ({
+        id: r.id, status: r.status, totalCents: Number(r.total_cents),
+        itemCount: Number(r.item_count), createdAt: r.created_at.toISOString(),
+      }));
+    },
+    taskStatus: async () => {
+      const [outbox, inbox, jobs] = await Promise.all([
+        query<Record<string, unknown>>('SELECT * FROM ops.v_outbox_status ORDER BY source, status'),
+        query<Record<string, unknown>>('SELECT * FROM ops.v_inbox_status ORDER BY consumer, event_type'),
+        query<Record<string, unknown>>('SELECT * FROM ops.v_job_latest ORDER BY job_name'),
+      ]);
+      const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : null);
+      const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+      return {
+        outbox: outbox.map((r) => ({
+          source: r.source, status: r.status, messages: n(r.messages), maxAttempts: n(r.max_attempts),
+          oldestAgeSeconds: n(r.oldest_age_seconds),
+        })),
+        inbox: inbox.map((r) => ({
+          consumer: r.consumer, eventType: r.event_type, total: n(r.total), last5m: n(r.last_5m),
+          lastReceivedAt: iso(r.last_received_at),
+        })),
+        jobs: jobs.map((r) => ({
+          jobName: r.job_name, status: r.status, startedAt: iso(r.started_at), finishedAt: iso(r.finished_at),
+          affected: n(r.affected), detail: r.detail,
+        })),
+      };
+    },
+  },
+
+  Product: {
+    similar: async (p: { id: string }, { limit }: { limit: number }) => {
+      try {
+        const res = await unary<object, { products: SimilarMsg[] }>(recommendationClient, 'similar',
+          { productId: p.id, limit: Math.min(Math.max(limit, 1), 20) }, config.recommendationTimeoutMs);
+        return res.products.map((s) => ({ id: s.productId, sku: s.sku, name: s.name, distance: s.distance }));
+      } catch (e) {
+        degraded.inc({ reason: 'recommendation_unavailable' });
+        log.warn('recommendation degraded', { err: (e as grpc.ServiceError).details ?? String(e) });
+        return [];
+      }
+    },
+  },
+
+  Order: {
+    timeline: async (o: { id: string; customerId: string }) => {
+      const rows = await withCustomer(o.customerId, (c) =>
+        c.query<{ from_status: string | null; to_status: string; changed_at: Date; changed_by: string }>(
+          'SELECT * FROM order_svc.order_timeline($1)', [o.id]));
+      return rows.rows.map((r) => ({
+        fromStatus: r.from_status, toStatus: r.to_status, changedAt: r.changed_at.toISOString(), changedBy: r.changed_by,
+      }));
+    },
+  },
+
+  OrderItem: {
+    product: async (i: { productId: string }) => {
+      const rows = await query<ProductRow>(PRODUCT_SQL.replace('%s', 'AND p.id = $1'), [i.productId]);
+      return rows[0] ? toProduct(rows[0]) : null;
+    },
+  },
+
+  Mutation: {
+    placeOrder: async (
+      _: unknown,
+      { input }: { input: { items: { productId: string; quantity: number }[]; shipToLon: number; shipToLat: number; idempotencyKey?: string | null } },
+      ctx: Ctx,
+    ) => {
+      const customerId = requireCustomer(ctx);
+      try {
+        const res = await unary<object, { order: OrderMsg }>(orderClient, 'placeOrder', {
+          customerId,
+          items: input.items,
+          shipToLon: input.shipToLon,
+          shipToLat: input.shipToLat,
+          idempotencyKey: input.idempotencyKey || randomUUID(),
+        }, config.orderTimeoutMs);
+        return toOrder(res.order);
+      } catch (e) {
+        throw fromGrpc(e);
+      }
+    },
+
+    simulatePayment: async (_: unknown, { orderId, succeed }: { orderId: string; succeed: boolean }, ctx: Ctx) => {
+      if (!config.paymentSimulator) {
+        throw new GraphQLError('payment simulator disabled', { extensions: { code: 'FORBIDDEN' } });
+      }
+      const order = await loadOrder(ctx, orderId);
+      if (!order) throw new GraphQLError('order not found', { extensions: { code: 'NOT_FOUND' } });
+      const body = JSON.stringify({
+        order_id: order.id, amount_cents: order.totalCents, status: succeed ? 'succeeded' : 'failed',
+        provider_txn_id: `sim-${order.id}`,
+      });
+      // 与 payment-adapter 相同的签名算法：hex(HMAC-SHA256(secret, body))
+      const sig = createHmac('sha256', config.paymentHmacSecret).update(body).digest('hex');
+      // fetch 由 undici 埋点自动注入 traceparent → payment-adapter 写入事件头 → 链路贯穿异步流程
+      const resp = await fetch(`${config.paymentAdapterUrl}/v1/payments/callback`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-signature': sig }, body,
+        signal: AbortSignal.timeout(3000),
+      });
+      return { orderId: order.id, accepted: resp.ok, httpStatus: resp.status };
+    },
+  },
+};

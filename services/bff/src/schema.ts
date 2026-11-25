@@ -1,0 +1,134 @@
+/**
+ * GraphQL Schema（SDL）。规范：https://spec.graphql.org/
+ *
+ * 金额统一用“分”（Int，32 位足够演示数据；真实系统可改为自定义标量 / String）。
+ * 客户身份：演示环境由请求头 x-customer-id 提供（APISIX 在生产应校验 JWT 后注入该头）。
+ */
+export const typeDefs = /* GraphQL */ `
+  type Customer {
+    id: ID!
+    name: String!
+    tier: String!
+  }
+
+  type Product {
+    id: ID!
+    sku: String!
+    name: String!
+    category: String!
+    priceCents: Int!
+    "各仓库可用库存之和（ops.v_stock_levels）"
+    available: Int!
+    "相似商品：C++ bRPC recommendation 服务（pgvector HNSW）。服务不可用时降级为空列表。"
+    similar(limit: Int = 3): [SimilarProduct!]!
+  }
+
+  type SimilarProduct {
+    id: ID!
+    sku: String!
+    name: String!
+    distance: Float!
+  }
+
+  type OrderItem {
+    productId: ID!
+    product: Product
+    quantity: Int!
+    unitPriceCents: Int!
+  }
+
+  type StatusChange {
+    fromStatus: String
+    toStatus: String!
+    changedAt: String!
+    changedBy: String!
+  }
+
+  type Order {
+    id: ID!
+    customerId: ID!
+    "created / paid / shipped / completed / cancelled"
+    status: String!
+    subtotalCents: Int!
+    discountCents: Int!
+    totalCents: Int!
+    "计价链路降级（使用原价）时为 true"
+    pricingDegraded: Boolean!
+    createdAt: String!
+    items: [OrderItem!]!
+    "状态流转历史（order_status_history，按 RLS 归属过滤）"
+    timeline: [StatusChange!]!
+  }
+
+  type OrderSummary {
+    id: ID!
+    status: String!
+    totalCents: Int!
+    itemCount: Int!
+    createdAt: String!
+  }
+
+  "异步任务可见性：outbox / inbox / 定时任务"
+  type OutboxStatus {
+    source: String!
+    status: String!
+    messages: Int!
+    maxAttempts: Int!
+    oldestAgeSeconds: Int
+  }
+  type InboxStatus {
+    consumer: String!
+    eventType: String!
+    total: Int!
+    last5m: Int!
+    lastReceivedAt: String
+  }
+  type JobStatus {
+    jobName: String!
+    status: String!
+    startedAt: String
+    finishedAt: String
+    affected: Int
+    detail: String
+  }
+  type TaskStatus {
+    outbox: [OutboxStatus!]!
+    inbox: [InboxStatus!]!
+    jobs: [JobStatus!]!
+  }
+
+  type PaymentResult {
+    orderId: ID!
+    accepted: Boolean!
+    httpStatus: Int!
+  }
+
+  input OrderItemInput {
+    productId: ID!
+    quantity: Int!
+  }
+
+  input PlaceOrderInput {
+    items: [OrderItemInput!]!
+    shipToLon: Float!
+    shipToLat: Float!
+    "客户端生成的幂等键（重试安全）；缺省时 BFF 生成"
+    idempotencyKey: String
+  }
+
+  type Query {
+    customers: [Customer!]!
+    products: [Product!]!
+    product(id: ID!): Product
+    "当前客户（x-customer-id）的订单"
+    order(id: ID!): Order
+    myOrders(limit: Int = 10): [OrderSummary!]!
+    taskStatus: TaskStatus!
+  }
+
+  type Mutation {
+    placeOrder(input: PlaceOrderInput!): Order!
+    "仅演示环境（PAYMENT_SIMULATOR=true）：模拟支付渠道回调"
+    simulatePayment(orderId: ID!, succeed: Boolean!): PaymentResult!
+  }
+`;

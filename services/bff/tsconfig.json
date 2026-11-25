@@ -1,0 +1,20 @@
+{
+  // TypeScript 7（原生 Go 实现的 tsc）配置
+  //   https://www.typescriptlang.org/tsconfig/
+  //   Node.js ESM + "nodenext"：https://www.typescriptlang.org/docs/handbook/modules/reference.html#node16-node18-nodenext
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "rootDir": "src",
+    "outDir": "dist",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": false,
+    "verbatimModuleSyntax": true,
+    "sourceMap": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"]
+}
