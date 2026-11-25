@@ -10,7 +10,7 @@ notification —— 订单通知服务（Python 3.15 + asyncio）
 
 与 Go 服务共用同一套 RabbitMQ 拓扑约定（见 internal/platform/amqp.go）：
   交换机 ``simple.events``（topic），死信交换机 ``simple.events.dlx``，
-  quorum 队列 + ``x-delivery-limit=5``，超过重投次数后进入 ``<queue>.dlq``。
+  quorum 队列 + ``x-delivery-limit=5``，失败（basic.reject）超过次数后进入 ``<queue>.dlq``。
   队列参数必须与其他声明方完全一致，否则 RabbitMQ 返回 PRECONDITION_FAILED。
 
 运维端点（:8080）
@@ -24,7 +24,7 @@ notification —— 订单通知服务（Python 3.15 + asyncio）
 参考文档
 --------
   asyncio TaskGroup：https://docs.python.org/3/library/asyncio-task.html#task-groups
-  aio-pika 健壮连接：https://docs.aio-pika.com/apidoc.html#aio_pika.connect_robust
+  aio-pika 连接：https://docs.aio-pika.com/apidoc.html#aio_pika.connect（自管重连，原因见 consume()）
   psycopg 异步连接池：https://www.psycopg.org/psycopg3/docs/advanced/pool.html
   prometheus_client：https://prometheus.github.io/client_python/
   OpenTelemetry Python：https://opentelemetry.io/docs/languages/python/instrumentation/
@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import aio_pika
-from aio_pika.abc import AbstractIncomingMessage, AbstractRobustConnection
+from aio_pika.abc import AbstractConnection, AbstractIncomingMessage
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from opentelemetry import propagate, trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
@@ -66,6 +66,7 @@ DATABASE_URL = os.getenv(
     "postgresql://notification_svc:notification_svc@postgres:5432/simple?application_name=notification",
 )
 AMQP_URL = os.getenv("AMQP_URL", "amqp://simple:simple@rabbitmq:5672/")
+CONNECT_TIMEOUT = float(os.getenv("AMQP_CONNECT_TIMEOUT_SECONDS", "10"))
 HTTP_PORT = int(os.getenv("HTTP_PORT", "8080"))
 PREFETCH = int(os.getenv("PREFETCH", "32"))
 SHUTDOWN_TIMEOUT = float(os.getenv("SHUTDOWN_TIMEOUT_SECONDS", "15"))
@@ -137,7 +138,9 @@ LAG_SECONDS = Histogram(
 @dataclass(slots=True)
 class State:
     pool: AsyncConnectionPool
-    amqp: AbstractRobustConnection | None = None
+    amqp: AbstractConnection | None = None
+    amqp_ready: bool = False  # 已连接且 consumer 已注册（驱动 /readyz）
+    amqp_sessions: int = 0    # 成功建立消费会话的次数（用于重置重连退避）
     draining: bool = False
 
 
@@ -192,8 +195,12 @@ async def on_message(state: State, msg: AbstractIncomingMessage) -> None:
             CONSUMED.labels(event_type, "failed").inc()
             span.record_exception(exc)
             span.set_status(Status(StatusCode.ERROR, repr(exc)))
-            log.warning("handler failed, nack for redelivery", extra={"fields": {"err": repr(exc), "event_id": msg.message_id}})
-            await msg.nack(requeue=True)
+            # RabbitMQ 4.3+：只有 basic.reject 会增加 delivery-count（nack 不计数 → 毒消息无限重投、到不了 DLQ）
+            #   https://www.rabbitmq.com/docs/quorum-queues#when-is-delivery-count-incremented
+            log.warning("handler failed, reject for redelivery", extra={"fields": {
+                "err": repr(exc), "event_id": msg.message_id,
+                "delivery_count": (msg.headers or {}).get("x-delivery-count")}})
+            await msg.reject(requeue=True)
             return
         finally:
             HANDLE_SECONDS.observe(time.perf_counter() - started)
@@ -205,38 +212,85 @@ async def on_message(state: State, msg: AbstractIncomingMessage) -> None:
 
 
 async def consume(state: State, stop: asyncio.Event) -> None:
-    # connect_robust：断线后自动重连并恢复 channel / queue / consumer
-    state.amqp = await aio_pika.connect_robust(AMQP_URL, client_properties={"connection_name": "notification"})
-    channel = await state.amqp.channel()
-    await channel.set_qos(prefetch_count=PREFETCH)
-    events = await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
-    dlx = await channel.declare_exchange(DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
-    queue = await channel.declare_queue(
-        QUEUE, durable=True,
-        arguments={"x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": DLX_EXCHANGE},
-    )
-    dlq = await channel.declare_queue(QUEUE + ".dlq", durable=True, arguments={"x-queue-type": "quorum"})
-    for key in BINDINGS:
-        await queue.bind(events, key)
-        await dlq.bind(dlx, key)
+    """自管重连循环：连接 → 声明拓扑 → 消费 → 等待（停机 或 连接断开）→ 退避后重来。
 
-    in_flight: set[asyncio.Task[None]] = set()
+    为什么不用 aio_pika.connect_robust：实测 RabbitMQ 重启（docker compose stop/start rabbitmq）后，
+    consumer 永久丢失（队列 consumers=0、消息堆积），而 is_closed 仍为 False，/readyz 也一直返回 ok。
+    用 ``python -m asyncio pstree 1``（Python 3.14+）定位到根因：broker 启动早期 TCP 已可连接但尚未
+    完成 AMQP 握手，aiormq 在 ``FrameReceiver.get_frame`` 上无超时地永久等待。
+    因此：普通连接 + 显式重连循环 + 连接超时（CONNECT_TIMEOUT），并用 state.amqp_ready 驱动 /readyz。
+    """
+    backoff = 1.0
+    while not stop.is_set():
+        sessions = state.amqp_sessions
+        try:
+            await consume_once(state, stop)
+        except Exception as exc:  # noqa: BLE001 —— 任何连接 / 声明错误都退避重连
+            if state.amqp_sessions != sessions:
+                backoff = 1.0  # 本轮曾成功消费过：断线后从最小退避重新开始
+            state.amqp_ready = False
+            log.warning("amqp consumer down, reconnecting", extra={"fields": {"err": repr(exc), "backoff_s": backoff}})
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=backoff)
+            except TimeoutError:
+                pass
+            backoff = min(backoff * 2, 15.0)
 
-    async def dispatch(msg: AbstractIncomingMessage) -> None:
-        # 每条消息一个任务，并发度由 prefetch 控制
-        task = asyncio.create_task(on_message(state, msg))
-        in_flight.add(task)
-        task.add_done_callback(in_flight.discard)
 
-    tag = await queue.consume(dispatch)
-    info("consuming", queue=QUEUE, prefetch=PREFETCH)
-    await stop.wait()
+async def consume_once(state: State, stop: asyncio.Event) -> None:
+    # timeout：覆盖 TCP 建连 + AMQP 握手；外层 asyncio.timeout 兜底
+    async with asyncio.timeout(CONNECT_TIMEOUT + 5):
+        conn = await aio_pika.connect(AMQP_URL, timeout=CONNECT_TIMEOUT,
+                                      client_properties={"connection_name": "notification"})
+    state.amqp = conn
+    closed = asyncio.Event()
+    conn.close_callbacks.add(lambda *_: closed.set())
+    try:
+        channel = await conn.channel()
+        await channel.set_qos(prefetch_count=PREFETCH)
+        events = await channel.declare_exchange(EVENTS_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
+        dlx = await channel.declare_exchange(DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
+        queue = await channel.declare_queue(
+            QUEUE, durable=True,
+            # x-dead-letter-routing-key=队列名：死信只进自己的 DLQ（原因见 internal/platform/amqp.go 文件头）
+            arguments={"x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": DLX_EXCHANGE,
+                       "x-dead-letter-routing-key": QUEUE},
+        )
+        dlq = await channel.declare_queue(QUEUE + ".dlq", durable=True, arguments={"x-queue-type": "quorum"})
+        for key in BINDINGS:
+            await queue.bind(events, key)
+        await dlq.bind(dlx, QUEUE)
 
-    # 优雅停机：停止接收 → 等待在途消息 → 关闭连接
-    await queue.cancel(tag)
-    if in_flight:
-        await asyncio.wait(in_flight, timeout=SHUTDOWN_TIMEOUT)
-    await state.amqp.close()
+        in_flight: set[asyncio.Task[None]] = set()
+
+        async def dispatch(msg: AbstractIncomingMessage) -> None:
+            # 每条消息一个任务，并发度由 prefetch 控制
+            task = asyncio.create_task(on_message(state, msg))
+            in_flight.add(task)
+            task.add_done_callback(in_flight.discard)
+
+        tag = await queue.consume(dispatch)
+        state.amqp_ready = True
+        state.amqp_sessions += 1
+        info("consuming", queue=QUEUE, prefetch=PREFETCH)
+
+        stop_task = asyncio.create_task(stop.wait())
+        closed_task = asyncio.create_task(closed.wait())
+        await asyncio.wait({stop_task, closed_task}, return_when=asyncio.FIRST_COMPLETED)
+        stop_task.cancel()
+        closed_task.cancel()
+        if closed.is_set():
+            raise ConnectionError("amqp connection closed")
+
+        # 优雅停机：停止接收 → 等待在途消息 → 关闭连接
+        state.amqp_ready = False
+        await queue.cancel(tag)
+        if in_flight:
+            await asyncio.wait(in_flight, timeout=SHUTDOWN_TIMEOUT)
+    finally:
+        state.amqp_ready = False
+        if not conn.is_closed:
+            await conn.close()
 
 
 # ----------------------------------------------------------------------------
@@ -257,7 +311,7 @@ async def ops_http(state: State, stop: asyncio.Event) -> None:
                     problems = []
                     if state.draining:
                         problems.append("draining")
-                    if state.amqp is None or state.amqp.is_closed:
+                    if not state.amqp_ready:
                         problems.append("rabbitmq")
                     try:
                         async with state.pool.connection(timeout=2) as conn:
