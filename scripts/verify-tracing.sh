@@ -10,7 +10,8 @@
 #   GRAPHQL_URL  默认 http://localhost:4000/graphql（k8s：http://localhost:18080/graphql 经 APISIX）
 #   TEMPO_URL    默认 http://localhost:3200
 #   LOKI_URL     默认 http://localhost:3100
-#   EXPECT       逗号分隔的必须出现的 service.name（默认 bff,order,inventory,notification）
+#   EXPECT       逗号分隔的必须出现的 service.name（默认 bff,order,inventory,notification,pricing,promotion,risk,
+#                recommendation,payment-adapter）
 # 规范：W3C Trace Context https://www.w3.org/TR/trace-context/
 #       Tempo API https://grafana.com/docs/tempo/latest/api_docs/
 #       Loki API  https://grafana.com/docs/loki/latest/reference/loki-http-api/
@@ -19,7 +20,7 @@ set -euo pipefail
 G="${GRAPHQL_URL:-http://localhost:4000/graphql}"
 TEMPO="${TEMPO_URL:-http://localhost:3200}"
 LOKI="${LOKI_URL:-http://localhost:3100}"
-EXPECT="${EXPECT:-bff,order,inventory,notification}"
+EXPECT="${EXPECT:-bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter}"
 ALICE=019abb00-0000-7000-8000-000000000001
 TID=$(python3 -c 'import secrets;print(secrets.token_hex(16))')
 SID=$(python3 -c 'import secrets;print(secrets.token_hex(8))')
@@ -37,6 +38,7 @@ PY
 }
 
 echo "trace-id = $TID"
+gql '{ products { sku similar(limit: 2) { sku } } }' >/dev/null   # BFF → recommendation(C++)
 r=$(gql 'mutation($i: PlaceOrderInput!) { placeOrder(input: $i) { id status } }' \
   '{"i":{"items":[{"productId":"019abb00-0000-7000-8000-000000000105","quantity":1}],"shipToLon":121.47,"shipToLat":31.23}}')
 oid=$(python3 -c 'import json,sys;print(json.load(sys.stdin)["data"]["placeOrder"]["id"])' <<<"$r") || fail "$r"

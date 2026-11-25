@@ -33,6 +33,12 @@ x-otel-env: &otel-env
   OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
   OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
 
+# C++（opentelemetry-cpp）与 C（手工实现）服务只实现 OTLP/HTTP，直接给出 traces 完整 URL
+#   https://opentelemetry.io/docs/specs/otel/protocol/exporter/#endpoint-urls-for-otlphttp
+x-otel-http-env: &otel-http-env
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+  OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+
 services:
   postgres:
     logging: *default-logging
@@ -105,6 +111,7 @@ services:
       dockerfile: services/brpc.Dockerfile
       args: { SERVICE: promotion }
     image: simple/promotion:dev
+    environment: *otel-http-env
     cap_add: [SYS_PTRACE]          # 允许容器内 eu-stack/gdb 附加进程做线程转储
     restart: unless-stopped
     command: ["--port=8002"]
@@ -123,6 +130,7 @@ services:
       dockerfile: services/brpc.Dockerfile
       args: { SERVICE: pricing }
     image: simple/pricing:dev
+    environment: *otel-http-env
     cap_add: [SYS_PTRACE]
     restart: unless-stopped
     command: ["--port=8001", "--promotion_addr=promotion:8002", "--promotion_timeout_ms=100"]
@@ -143,6 +151,7 @@ services:
       dockerfile: services/brpc.Dockerfile
       args: { SERVICE: risk }
     image: simple/risk:dev
+    environment: *otel-http-env
     cap_add: [SYS_PTRACE]
     restart: unless-stopped
     command: ["--port=8003"]
@@ -165,6 +174,7 @@ services:
     restart: unless-stopped
     command: ["--port=8004", "--pg_pool_size=4"]
     environment:
+      <<: *otel-http-env
       DATABASE_URL: postgresql://recommendation_svc:recommendation_svc@postgres:5432/simple?application_name=recommendation
     ports: ["127.0.0.1:8004:8004"]
     depends_on:
@@ -186,6 +196,7 @@ services:
     cap_add: [SYS_PTRACE]
     restart: unless-stopped
     environment:
+      <<: *otel-http-env
       DATABASE_URL: postgresql://payment_svc:payment_svc@postgres:5432/simple?application_name=payment-adapter
       AMQP_HOST: rabbitmq
       PAYMENT_HMAC_SECRET: dev-only-secret     # 仅开发；生产用 Secret 注入
