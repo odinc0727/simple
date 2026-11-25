@@ -1,0 +1,32 @@
+# =============================================================================
+# 集群内 k6 压测 Job：从集群内部经 APISIX Service（apisix.gateway:9080）压 GraphQL
+#   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/loadtest | kubectl apply -f -
+#   kubectl -n simple logs -f job/k6-graphql
+#   参数改 args 中的 -e RATE / -e DURATION；重新运行前先 kubectl -n simple delete job k6-graphql
+# 不注入 sidecar：k6 作为“集群外客户端”的替身，直接访问网关（gateway 命名空间 PERMISSIVE，接受明文）
+# k6 镜像：grafana/k6:2.4.0（与 compose 一致）
+# =============================================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: k6-graphql
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: k6 }
+      annotations: { sidecar.istio.io/inject: "false" }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: k6
+          image: grafana/k6:2.4.0
+          args: ["run", "-e", "RATE=200", "-e", "DURATION=60s", "/scripts/graphql.js"]
+          volumeMounts:
+            - { name: scripts, mountPath: /scripts }
+          resources:
+            requests: { cpu: 200m, memory: 128Mi }
+      volumes:
+        - name: scripts
+          configMap: { name: k6-scripts }
