@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	amqp "github.com/rabbitmq/amqp091-go"
+
+)
+
+var (
+	consumed = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "inventory_events_consumed_total",
+		Help: "已消费事件数（result=applied 首次生效 / duplicate 被 inbox 去重 / failed）",
+	}, []string{"event_type", "result"})
+	consumeLag = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "inventory_event_lag_seconds",
+		Help:    "事件从 outbox 写入到被本服务处理的端到端延迟",
+		Buckets: prometheus.ExponentialBuckets(0.005, 2, 14),
+	}, []string{"event_type"})
+	expiryRuns = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "inventory_expiry_job_runs_total",
+		Help: "过期预占释放任务运行次数",
+	}, []string{"status"})
+)
+
+// orderEventConsumer 消费订单事件。幂等由 inventory_svc.inbox 保证：
+// 同一事务内先 INSERT inbox（ON CONFLICT DO NOTHING），插入成功才执行业务更新，
+// 因此“至少一次投递”的重复消息不会重复生效。
+type orderEventConsumer struct {
+	db *pgxpool.Pool
+}
+
+type orderEvent struct {
+	OrderID string `json:"order_id"`
+}
+
+func (c *orderEventConsumer) Handle(ctx context.Context, d amqp.Delivery) error {
+	eventType := d.Type
+	if eventType == "" {
+		eventType = d.RoutingKey
+	}
+	if d.MessageId == "" {
+		// 没有 message_id 的消息无法做幂等：记录错误并 ack 丢弃，避免毒消息反复重投
+		slog.Error("message without message_id dropped", "routing_key", d.RoutingKey)
+		consumed.WithLabelValues(eventType, "failed").Inc()
+		return nil
+	}
+	var ev orderEvent
+	if err := json.Unmarshal(d.Body, &ev); err != nil || ev.OrderID == "" {
+		consumed.WithLabelValues(eventType, "failed").Inc()
+		return fmt.Errorf("bad payload: %w", err)
+	}
+
+	applied := false
+	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO inventory_svc.inbox (event_id, event_type) VALUES ($1, $2) ON CONFLICT (event_id) DO NOTHING`,
+			d.MessageId, eventType)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return nil // 重复消息：已处理过
+		}
+		applied = true
+		switch eventType {
+		case "order.created":
+			_, err = tx.Exec(ctx, `SELECT inventory_svc.confirm_reservation($1)`, ev.OrderID)
+		case "order.cancelled":
+			_, err = tx.Exec(ctx, `SELECT inventory_svc.release_reservation($1)`, ev.OrderID)
+		}
+		return err
+	})
+	if err != nil {
+		consumed.WithLabelValues(eventType, "failed").Inc()
+		return err
+	}
+	result := "duplicate"
+	if applied {
+		result = "applied"
+	}
+	consumed.WithLabelValues(eventType, result).Inc()
+	if !d.Timestamp.IsZero() {
+		consumeLag.WithLabelValues(eventType).Observe(time.Since(d.Timestamp).Seconds())
+	}
+	slog.Info("event processed", "event_type", eventType, "event_id", d.MessageId, "order_id", ev.OrderID,
+		"result", result, "traceparent", d.Headers["traceparent"])
+	return nil
+}
+
+// runExpiryJob 定期调用存储过程释放过期预占，并把每次运行记录到 ops.jobs（任务状态可观测）。
+func runExpiryJob(ctx context.Context, db *pgxpool.Pool, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		started := time.Now()
+		var released int
+		err := db.QueryRow(ctx, `CALL inventory_svc.release_expired_reservations(0, 100)`).Scan(&released)
+		st, detail := "succeeded", ""
+		if err != nil {
+			st, detail = "failed", err.Error()
+			slog.Error("expiry job failed", "err", err)
+		}
+		expiryRuns.WithLabelValues(st).Inc()
+		_, _ = db.Exec(ctx, `SELECT ops.record_job('inventory.release_expired', $1, $2, $3, $4)`, st, started, released, detail)
+	}
+}
