@@ -9,7 +9,7 @@
 |---|---|---|
 | 1 | 所有组件用 Docker 部署，**不干扰宿主机环境** | 开发期 `docker compose`；集群期 `kind`（K8S 节点本身也是容器）。宿主机只需要一个容器运行时，不安装任何语言工具链 / 数据库 / MQ |
 | 2 | 后端语言只用 **Go、C++、C、Python**；前端与 BFF 用 **Node.js + TypeScript**，前端框架只用 **React** | 见 §2 服务拆分 |
-| 3 | 所有技术栈使用**当前最新稳定版**，语言使用最新语法 | Go 1.27、C++26（GCC 16，`-std=c++26`）、C23（`-std=c23`）、Python 3.15、TypeScript 7、React 19；逐项来源见 VERSIONS.md |
+| 3 | 所有技术栈使用**当前最新稳定版**，语言使用最新语法 | Go 1.27、C++26（`-std=c++26`；bRPC 服务用 GCC 15.3，原因见 VERSIONS.md）、C23（`-std=c23`）、Python 3.15、TypeScript 7、React 19；逐项来源见 VERSIONS.md |
 | 4 | 服务间通信：gRPC + 百度 bRPC（C++ 多个服务使用 bRPC） | 见 §3 通信矩阵 |
 | 5 | 数据库只用 PostgreSQL（最新版），充分使用其高级特性；主键统一 **UUIDv7** | PostgreSQL 19 + `uuidv7()`（PG18 起内置）；见 §4 |
 | 6 | MQ 先用 RabbitMQ，后续引入 Kafka | 本地消息表（Transactional Outbox）+ 消费端 Inbox 幂等；Kafka 作为第 8 阶段 |

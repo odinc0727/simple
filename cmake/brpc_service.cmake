@@ -3,7 +3,7 @@
 # =============================================================================
 # 提供函数 add_brpc_service(<target> SOURCES ... PROTOS ...)：
 #   1. 用 protoc 把 PROTOS（相对 ${SIMPLE_PROTO_ROOT}）生成 C++ 代码
-#   2. 编译可执行文件，使用 C++26（GCC 16：-std=c++26）
+#   2. 编译可执行文件，使用 C++26（-std=c++26）
 #   3. 静态链接 bRPC 及其依赖
 #
 # 参考：
@@ -45,7 +45,7 @@ function(add_brpc_service target)
     # -fno-omit-frame-pointer：保证 gdb / eu-stack / perf 线程转储与火焰图栈完整
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-unused-parameter -fno-omit-frame-pointer)
     # bRPC 静态库需要 --whole-archive 之外的依赖顺序：brpc → gflags/protobuf/leveldb → ssl/crypto → z/dl/rt
-    # GCC 16 的 libstdc++ 比运行镜像 debian:trixie-slim 自带的新（GLIBCXX_3.4.35+），
+    # GCC 15/16 的 libstdc++ 比运行镜像 debian:trixie-slim 自带的新（GLIBCXX_3.4.35+），
     # 因此静态链接 libstdc++/libgcc，运行镜像无需安装新版 GCC 运行库。
     # https://gcc.gnu.org/onlinedocs/gcc/Link-Options.html
     target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)

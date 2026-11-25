@@ -9,7 +9,7 @@
 | 技术 | 固定版本 | 语法标准 | 来源 |
 |---|---|---|---|
 | Go | **1.27.4**（镜像 `golang:1.27.4-trixie`） | `go 1.27`（go.mod） | https://go.dev/dl/?mode=json ；https://go.dev/doc/devel/release |
-| GCC（C/C++） | **16.2**（镜像 `gcc:16.2.0-trixie`） | C++：`-std=c++26`；C：`-std=c23` | https://gcc.gnu.org/ ；https://gcc.gnu.org/projects/cxx-status.html ；https://hub.docker.com/_/gcc |
+| GCC（C/C++） | 最新 **16.2**；bRPC 服务实际使用 **15.3**（镜像 `gcc:15.3.0-trixie`，见下方偏离说明） | C++：`-std=c++26`；C：`-std=c23` | https://gcc.gnu.org/ ；https://gcc.gnu.org/projects/cxx-status.html ；https://hub.docker.com/_/gcc |
 | Python | **3.15.2**（镜像 `python:3.15.2-slim-trixie`） | 3.15 | https://www.python.org/downloads/ ；https://endoflife.date/python |
 | Node.js | **26.13.1 LTS (Lithium)** | — | https://nodejs.org/dist/index.json ；https://nodejs.org/en/about/previous-releases |
 | TypeScript | **7.0.2** | — | https://www.npmjs.com/package/typescript |
@@ -77,4 +77,5 @@
 | 项 | 实际 | 最新 | 原因 |
 |---|---|---|---|
 | bRPC 依赖的 protobuf / gflags / leveldb（C++） | Debian trixie 发行版包（protobuf 3.21.x） | protobuf v36.2（https://github.com/protocolbuffers/protobuf/releases） | bRPC 1.18.0 以发行版 protobuf 为基准；新版 protobuf C++ 强依赖 abseil 且 API 有破坏性变更，混用会导致 bRPC 编译失败。待 bRPC 官方支持后升级。 |
-| bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致 libstdc++ `__int128` 特化重复定义（box 实测报错），见 docker/brpc-base/Dockerfile 注释 |
+| C++ 编译器（bRPC 服务） | GCC 15.3 | GCC 16.2 | box 实测：GCC 16.2 编译的 bRPC 1.18.0 在并发 HTTP/gRPC 请求下崩溃（`bthread sched_to itself!`、`Over dereferenced VRefId`）；GCC 15.3 同样压力（400 并发请求）稳定。待 bRPC 修复后切回 16。 |
+| bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致（GCC 15 不受影响，补丁保留以便升级） libstdc++ `__int128` 特化重复定义（box 实测报错），见 docker/brpc-base/Dockerfile 注释 |
