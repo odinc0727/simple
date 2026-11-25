@@ -12,8 +12,8 @@
 #        https://github.com/apache/brpc/blob/master/docs/cn/threads.md
 #     2) eu-stack -p 1：elfutils 抓取所有线程原生栈（需要容器 cap_add: SYS_PTRACE）
 #        https://sourceware.org/elfutils/
-#   Python（notification）：py-spy dump --pid 1
-#        https://github.com/benfred/py-spy
+#   Python（notification）：py-spy dump --pid 1 + python -m asyncio pstree 1（协程任务树，Python 3.14+）
+#        https://github.com/benfred/py-spy ；https://docs.python.org/3/library/asyncio-tools.html
 #   C（payment-adapter）：eu-stack -p 1，失败时 gdb -batch -ex "thread apply all bt"
 #   Node.js（bff）：诊断报告 Diagnostic Report —— 进程以 --report-on-signal 启动，发 SIGUSR2 后在 /tmp 生成
 #        report.*.json（JS 栈、原生栈、libuv 句柄、堆统计）。https://nodejs.org/api/report.html
@@ -67,8 +67,16 @@ PY
     ;;
   notification)
     f="$out/$svc-pyspy-$ts.txt"
-    "${C[@]}" exec -T "$svc" py-spy dump --pid 1 > "$f"
-    echo "py-spy dump: $f"
+    {
+      echo "===== py-spy dump --pid 1（OS 线程 / Python 帧） ====="
+      "${C[@]}" exec -T "$svc" py-spy dump --pid 1
+      # asyncio 服务的主线程通常只停在 epoll_wait，真正"卡在哪"要看协程任务树：
+      # Python 3.14+ 的 python -m asyncio pstree <pid> 远程读取任务 await 链（需 SYS_PTRACE）
+      # https://docs.python.org/3/library/asyncio-tools.html
+      echo; echo "===== python -m asyncio pstree 1（协程 await 链） ====="
+      "${C[@]}" exec -T "$svc" python -m asyncio pstree 1
+    } > "$f" 2>&1
+    echo "py-spy + asyncio pstree: $f ($(grep -c '(T)' "$f") asyncio tasks)"
     ;;
   *)
     echo "unknown service: $svc" >&2; exit 2 ;;
