@@ -10,8 +10,8 @@
 // 因此 Go 的 google.golang.org/grpc 客户端可以直接调用本服务，路径为
 //   /simple.pricing.v1.PricingService/Quote
 // 也可以用 curl 调试（HTTP+JSON 自动映射到 protobuf）：
-//   curl -s localhost:8001/simple.pricing.v1.PricingService/Quote \
-//        -d '{"customer_id":"x","items":[{"product_id":"p","quantity":2,"unit_price_cents":39900}]}'
+//   curl -s localhost:8001/simple.pricing.v1.PricingService/Quote -d '{"customer_id":"x","items":[{"product_id":"p","quantity":2,"unit_price_cents":39900}]}'
+//   （写成一行：// 注释行尾的反斜杠会把下一行并入注释，GCC 报 -Wcomment "multi-line comment"）
 //
 // 治理（应用层）：
 //   - 超时：调用 promotion 的 timeout_ms（默认 100ms），超时即降级
