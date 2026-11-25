@@ -14,6 +14,7 @@
  * =============================================================================
  */
 #include "common.h"
+#include "otel.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -160,9 +161,22 @@ static int relay_once(PGconn *db, amqp_connection_state_t *conn) {
     int n = PQntuples(rows);
     for (int i = 0; i < n; i++) {
         const char *id = PQgetvalue(rows, i, 0);
+        /* PRODUCER span（OTel 消息语义约定 "publish <destination>"），父为 outbox 行里的 traceparent；
+         * AMQP 头写入本 span 的 traceparent，消费者 span 即挂在其下
+         * https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/ */
+        char span_name[96], tp[56];
+        snprintf(span_name, sizeof span_name, "publish %s", PQgetvalue(rows, i, 1));
+        struct otel_span span;
+        otel_span_start(&span, PQgetvalue(rows, i, 4), span_name, OTEL_KIND_PRODUCER);
+        otel_span_attr_str(&span, "messaging.system", "rabbitmq");
+        otel_span_attr_str(&span, "messaging.destination.name", "simple.events");
+        otel_span_attr_str(&span, "messaging.message.id", id);
+        otel_traceparent(&span, tp);
         bool ok = *conn != nullptr &&
                   publish_confirmed(*conn, id, PQgetvalue(rows, i, 1), PQgetvalue(rows, i, 2),
-                                    atoll(PQgetvalue(rows, i, 3)), PQgetvalue(rows, i, 4));
+                                    atoll(PQgetvalue(rows, i, 3)), tp);
+        if (!ok) otel_span_error(&span, "publish not confirmed");
+        otel_span_end(&span);
         const char *p1[1] = {id};
         if (ok) {
             PQclear(PQexecParams(db, "UPDATE payment_svc.outbox SET status='published', published_at=clock_timestamp() WHERE id=$1::uuid",

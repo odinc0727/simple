@@ -23,6 +23,7 @@
  * =============================================================================
  */
 #include "common.h"
+#include "otel.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -70,20 +71,6 @@ void log_json(const char *level, const char *msg, const char *kv_fmt, ...) {
     fprintf(stdout, "{\"time\":\"%s.%03ldZ\",\"level\":\"%s\",\"service\":\"payment-adapter\",\"msg\":\"%s\"%s%s}\n",
             t, ts.tv_nsec / 1'000'000, level, msg, kv[0] ? "," : "", kv);
     fflush(stdout);
-}
-
-/* 从 W3C traceparent（00-<32 hex trace-id>-<16 hex span-id>-<2 hex flags>）取出 trace-id，
- * 写进日志的 trace_id 字段，使 Loki 中本服务的日志也能与 Tempo 链路关联。
- * 只接受十六进制字符（同时避免把不可信输入拼进 JSON）。https://www.w3.org/TR/trace-context/#traceparent-header */
-static bool trace_id_of(const char *tp, char out[static 33]) {
-    if (tp == nullptr || strlen(tp) != 55 || tp[2] != '-' || tp[35] != '-' || tp[52] != '-') return false;
-    for (int i = 0; i < 32; i++) {
-        char ch = tp[3 + i];
-        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
-        out[i] = ch;
-    }
-    out[32] = '\0';
-    return true;
 }
 
 /* ---------------------------------------------------------------------------
@@ -135,7 +122,11 @@ struct request_body {
     bool   too_large;
 };
 
+/* 记录本线程最近一次响应码，供 SERVER span 写 http.response.status_code（MHD 每个请求在同一线程内处理） */
+static thread_local unsigned int tl_last_status;
+
 static enum MHD_Result reply(struct MHD_Connection *c, unsigned int status, const char *ctype, const char *body) {
+    tl_last_status = status;
     struct MHD_Response *r = MHD_create_response_from_buffer_copy(strlen(body), body);
     MHD_add_response_header(r, "Content-Type", ctype);
     enum MHD_Result ret = MHD_queue_response(c, status, r);
@@ -170,16 +161,21 @@ static enum MHD_Result handle_metrics(struct MHD_Connection *c) {
              "# TYPE payment_outbox_pending gauge\n"
              "payment_outbox_pending %" PRIdFAST64 "\n"
              "# TYPE payment_amqp_connected gauge\n"
-             "payment_amqp_connected %d\n",
+             "payment_amqp_connected %d\n"
+             "# HELP payment_otel_spans_total OTLP 导出的 span（exported / dropped）\n"
+             "# TYPE payment_otel_spans_total counter\n"
+             "payment_otel_spans_total{result=\"exported\"} %" PRIuFAST64 "\n"
+             "payment_otel_spans_total{result=\"dropped\"} %" PRIuFAST64 "\n",
              atomic_load(&g_metrics.callbacks_total), atomic_load(&g_metrics.callbacks_bad_signature),
              atomic_load(&g_metrics.callbacks_bad_request), atomic_load(&g_metrics.callbacks_duplicate),
              atomic_load(&g_metrics.callbacks_db_error), atomic_load(&g_metrics.outbox_published),
              atomic_load(&g_metrics.outbox_failed), atomic_load(&g_metrics.outbox_pending),
-             atomic_load(&g_metrics.amqp_connected) ? 1 : 0);
+             atomic_load(&g_metrics.amqp_connected) ? 1 : 0,
+             atomic_load(&g_otel_exported), atomic_load(&g_otel_dropped));
     return reply(c, MHD_HTTP_OK, "text/plain; version=0.0.4", buf);
 }
 
-static enum MHD_Result handle_callback(struct MHD_Connection *c, const struct request_body *rb) {
+static enum MHD_Result handle_callback(struct MHD_Connection *c, const struct request_body *rb, struct otel_span *span) {
     atomic_fetch_add(&g_metrics.callbacks_total, 1);
     if (rb->too_large) {
         atomic_fetch_add(&g_metrics.callbacks_bad_request, 1);
@@ -209,10 +205,15 @@ static enum MHD_Result handle_callback(struct MHD_Connection *c, const struct re
 
     char amount[32];
     snprintf(amount, sizeof amount, "%" JSON_INTEGER_FORMAT, json_integer_value(amount_j));
-    char headers[256] = "{}";
-    if (traceparent != nullptr && strlen(traceparent) < 128) {
-        snprintf(headers, sizeof headers, "{\"traceparent\":\"%s\"}", traceparent);   /* W3C Trace Context 透传到事件 */
-    }
+    /* 写入 outbox 的 traceparent 用本服务 SERVER span（而不是上游原值），
+     * 这样 order 消费 payment.succeeded 时的 span 挂在 payment-adapter 之下，链路完整 */
+    (void)traceparent;
+    char own_tp[56];
+    otel_traceparent(span, own_tp);
+    otel_span_attr_str(span, "payment.order_id", order_id);
+    otel_span_attr_str(span, "payment.status", status);
+    char headers[256];
+    snprintf(headers, sizeof headers, "{\"traceparent\":\"%s\"}", own_tp);   /* W3C Trace Context 传到事件 */
     char *raw = strndup(rb->data, rb->len);
     const char *params[6] = {order_id, amount, status, txn, raw, headers};
 
@@ -234,12 +235,11 @@ static enum MHD_Result handle_callback(struct MHD_Connection *c, const struct re
     } else {
         bool created = PQgetvalue(res, 0, 1)[0] == 't';
         if (!created) atomic_fetch_add(&g_metrics.callbacks_duplicate, 1);
-        char tid[33] = "";
-        bool has_tid = trace_id_of(traceparent, tid);
+        otel_span_attr_str(span, "payment.duplicate", created ? "false" : "true");
         log_json("INFO", "payment recorded",
-                 "\"order_id\":\"%s\",\"payment_id\":\"%s\",\"status\":\"%s\",\"duplicate\":%s%s%s%s",
-                 order_id, PQgetvalue(res, 0, 0), status, created ? "false" : "true",
-                 has_tid ? ",\"trace_id\":\"" : "", tid, has_tid ? "\"" : "");
+                 "\"order_id\":\"%s\",\"payment_id\":\"%s\",\"status\":\"%s\",\"duplicate\":%s,"
+                 "\"trace_id\":\"%s\",\"span_id\":\"%s\"",
+                 order_id, PQgetvalue(res, 0, 0), status, created ? "false" : "true", span->trace_id, span->span_id);
         ret = reply_json(c, MHD_HTTP_OK,
                          json_pack("{s:s, s:b}", "payment_id", PQgetvalue(res, 0, 0), "duplicate", !created));
     }
@@ -288,7 +288,20 @@ static enum MHD_Result on_request(void *cls, struct MHD_Connection *c, const cha
                      "application/json", body);
     }
     if (strcmp(method, "GET") == 0 && strcmp(url, "/metrics") == 0) return handle_metrics(c);
-    if (strcmp(method, "POST") == 0 && strcmp(url, "/v1/payments/callback") == 0) return handle_callback(c, rb);
+    if (strcmp(method, "POST") == 0 && strcmp(url, "/v1/payments/callback") == 0) {
+        /* SERVER span：父为请求头 traceparent（BFF / 渠道模拟器带来），无则开启新 trace */
+        struct otel_span span;
+        otel_span_start(&span, MHD_lookup_connection_value(c, MHD_HEADER_KIND, "traceparent"),
+                        "POST /v1/payments/callback", OTEL_KIND_SERVER);
+        otel_span_attr_str(&span, "http.request.method", "POST");
+        otel_span_attr_str(&span, "http.route", "/v1/payments/callback");
+        tl_last_status = 0;
+        enum MHD_Result r = handle_callback(c, rb, &span);
+        otel_span_attr_int(&span, "http.response.status_code", tl_last_status);
+        if (tl_last_status >= 500) otel_span_error(&span, "server error");   /* 4xx 不算服务端错误（OTel HTTP 语义约定） */
+        otel_span_end(&span);
+        return r;
+    }
     return reply(c, MHD_HTTP_NOT_FOUND, "application/json", "{\"error\":\"not found\"}");
 }
 
@@ -322,6 +335,8 @@ int main(void) {
     pthread_sigmask(SIG_BLOCK, &set, nullptr);
     signal(SIGPIPE, SIG_IGN);
 
+    otel_init("payment-adapter");
+
     pthread_t relay;
     if (pthread_create(&relay, nullptr, relay_main, nullptr) != 0) {
         log_json("ERROR", "failed to start relay thread", nullptr);
@@ -351,6 +366,7 @@ int main(void) {
     nanosleep(&drain, nullptr);
     MHD_stop_daemon(d);
     pthread_join(relay, nullptr);
+    otel_shutdown();   /* flush 剩余 span */
     log_json("INFO", "shutdown complete", nullptr);
     return 0;
 }
