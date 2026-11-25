@@ -88,7 +88,10 @@ func main() {
 		Ops:      ops,
 		HTTPAddr: platform.Env("HTTP_ADDR", ":8080"),
 		Workers:  []func(context.Context){func(ctx context.Context) { consume(ctx, cl, pool) }},
-		Cleanup:  []func(){cl.Close, pool.Close, platform.FlushTracing(shutdownTracing)},
+		Cleanup: []func(){func() {
+			cl.Close() // 离开消费组（LeaveGroup），分区立即被重新分配，无需等会话超时
+			slog.Info("kafka client closed")
+		}, pool.Close, platform.FlushTracing(shutdownTracing)},
 	}
 	if err := app.Run(); err != nil {
 		slog.Error("exited with error", "err", err)
@@ -101,6 +104,10 @@ func consume(ctx context.Context, cl *kgo.Client, db *pgxpool.Pool) {
 	for ctx.Err() == nil {
 		fetches := cl.PollRecords(ctx, 500)
 		if fetches.IsClientClosed() || ctx.Err() != nil {
+			// 必须放开再均衡：否则 Cleanup 中 cl.Close() 离开消费组时会等待 AllowRebalance 而卡死
+			// （实测：docker compose stop 卡满 25s 宽限期后被 SIGKILL，消费组保持 Stable 直到会话超时）
+			cl.AllowRebalance()
+			slog.Info("consumer stopped")
 			return
 		}
 		fetches.EachError(func(t string, p int32, err error) {
