@@ -1,0 +1,268 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	inventoryv1 "simple/gen/go/simple/inventory/v1"
+	orderv1 "simple/gen/go/simple/order/v1"
+	pricingv1 "simple/gen/go/simple/pricing/v1"
+)
+
+var (
+	ordersPlaced = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "order_place_total",
+		Help: "下单结果计数（created / duplicate / insufficient_stock / quota_exceeded / error）",
+	}, []string{"result"})
+	degradations = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "order_degraded_total",
+		Help: "降级次数（pricing_unavailable：计价服务不可用改用原价；promotion：促销降级）",
+	}, []string{"reason"})
+	compensations = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "order_compensation_total",
+		Help: "下单失败后释放库存预占的补偿次数",
+	}, []string{"result"})
+)
+
+// orderService 是下单核心逻辑，gRPC 与 HTTP 两个入口共用。
+type orderService struct {
+	db               *pgxpool.Pool
+	inventory        inventoryv1.InventoryServiceClient
+	pricing          pricingv1.PricingServiceClient
+	pricingTimeout   time.Duration
+	inventoryTimeout time.Duration
+}
+
+type placeItem struct {
+	ProductID      string `json:"product_id"`
+	Quantity       int32  `json:"quantity"`
+	UnitPriceCents int64  `json:"unit_price_cents"`
+}
+
+// PlaceOrder 见 main.go 顶部的流程说明。返回 gRPC status 错误，HTTP 层再映射为 HTTP 状态码。
+func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRequest) (*orderv1.Order, error) {
+	customerID, err := uuid.Parse(req.GetCustomerId())
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "customer_id must be a UUID")
+	}
+	if len(req.GetItems()) == 0 || len(req.GetItems()) > 50 {
+		return nil, status.Error(codes.InvalidArgument, "items must contain 1..50 lines")
+	}
+
+	// ---- 1. 读商品原价 ----
+	ids := make([]string, 0, len(req.GetItems()))
+	for _, it := range req.GetItems() {
+		if _, err := uuid.Parse(it.GetProductId()); err != nil || it.GetQuantity() <= 0 || it.GetQuantity() > 1000 {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid item %q", it.GetProductId())
+		}
+		ids = append(ids, it.GetProductId())
+	}
+	prices := map[string]int64{}
+	rows, err := s.db.Query(ctx, `SELECT id::text, price_cents FROM catalog.products WHERE id = ANY($1::uuid[]) AND active`, ids)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "load prices: %v", err)
+	}
+	for rows.Next() {
+		var id string
+		var p int64
+		if err := rows.Scan(&id, &p); err != nil {
+			rows.Close()
+			return nil, status.Errorf(codes.Internal, "scan price: %v", err)
+		}
+		prices[id] = p
+	}
+	rows.Close()
+	items := make([]placeItem, 0, len(req.GetItems()))
+	for _, it := range req.GetItems() {
+		p, ok := prices[it.GetProductId()]
+		if !ok {
+			return nil, status.Errorf(codes.NotFound, "product %s not found or inactive", it.GetProductId())
+		}
+		items = append(items, placeItem{it.GetProductId(), it.GetQuantity(), p})
+	}
+
+	// ---- 2. 计价（C++ bRPC），失败降级为原价 ----
+	subtotal, discount, degraded := s.quote(ctx, customerID.String(), items)
+
+	// ---- 3. 预占库存 ----
+	orderID, err := uuid.NewV7() // RFC 9562 UUIDv7，与数据库 uuidv7() 同一格式
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "uuidv7: %v", err)
+	}
+	if err := s.reserve(ctx, orderID.String(), req); err != nil {
+		return nil, err
+	}
+
+	// ---- 4. 原子写 订单 + 明细 + outbox ----
+	itemsJSON, _ := json.Marshal(items)
+	headersJSON, _ := json.Marshal(map[string]string{"source": "order"})
+	var idemKey *string
+	if k := strings.TrimSpace(req.GetIdempotencyKey()); k != "" {
+		idemKey = &k
+	}
+	var savedID uuid.UUID
+	err = s.db.QueryRow(ctx,
+		`SELECT order_svc.place_order($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+		orderID, customerID, itemsJSON, subtotal, discount, degraded,
+		req.GetShipToLon(), req.GetShipToLat(), idemKey, headersJSON).Scan(&savedID)
+	if err != nil {
+		// ---- 5. 补偿：释放刚才的预占 ----
+		s.compensate(orderID.String(), "place_order failed")
+		return nil, s.mapDBErr(err)
+	}
+	if savedID != orderID {
+		// 幂等命中：之前已用同一 idempotency_key 下过单，本次预占需要释放
+		s.compensate(orderID.String(), "idempotent replay")
+		ordersPlaced.WithLabelValues("duplicate").Inc()
+		return s.GetOrder(ctx, savedID.String())
+	}
+	ordersPlaced.WithLabelValues("created").Inc()
+	return s.GetOrder(ctx, savedID.String())
+}
+
+func (s *orderService) quote(ctx context.Context, customerID string, items []placeItem) (subtotal, discount int64, degraded bool) {
+	for _, it := range items {
+		subtotal += it.UnitPriceCents * int64(it.Quantity)
+	}
+	qctx, cancel := context.WithTimeout(ctx, s.pricingTimeout)
+	defer cancel()
+	qreq := &pricingv1.QuoteRequest{CustomerId: customerID}
+	for _, it := range items {
+		qreq.Items = append(qreq.Items, &pricingv1.QuoteItem{ProductId: it.ProductID, Quantity: it.Quantity, UnitPriceCents: it.UnitPriceCents})
+	}
+	resp, err := s.pricing.Quote(qctx, qreq)
+	if err != nil {
+		degradations.WithLabelValues("pricing_unavailable").Inc()
+		slog.Warn("pricing unavailable, degrade to list price", "err", err)
+		return subtotal, 0, true
+	}
+	if resp.GetPromotionDegraded() {
+		degradations.WithLabelValues("promotion").Inc()
+	}
+	return resp.GetSubtotalCents(), resp.GetDiscountCents(), resp.GetPromotionDegraded()
+}
+
+func (s *orderService) reserve(ctx context.Context, orderID string, req *orderv1.PlaceOrderRequest) error {
+	rctx, cancel := context.WithTimeout(ctx, s.inventoryTimeout)
+	defer cancel()
+	rreq := &inventoryv1.ReserveRequest{OrderId: orderID, ShipToLon: req.GetShipToLon(), ShipToLat: req.GetShipToLat()}
+	for _, it := range req.GetItems() {
+		rreq.Items = append(rreq.Items, &inventoryv1.ReserveItem{ProductId: it.GetProductId(), Quantity: it.GetQuantity()})
+	}
+	_, err := s.inventory.Reserve(rctx, rreq)
+	switch status.Code(err) {
+	case codes.OK:
+		return nil
+	case codes.FailedPrecondition:
+		ordersPlaced.WithLabelValues("insufficient_stock").Inc()
+		return status.Error(codes.FailedPrecondition, "insufficient stock")
+	case codes.InvalidArgument:
+		return err
+	default:
+		// 降级提示：库存服务超时 / 不可用时快速失败，提示用户稍后重试
+		ordersPlaced.WithLabelValues("error").Inc()
+		if status.Code(err) == codes.DeadlineExceeded {
+			// 超时情况下预占可能已经成功：尝试释放，TTL 兜底
+			s.compensate(orderID, "reserve timeout")
+		}
+		return status.Errorf(codes.Unavailable, "inventory busy, please retry later (%v)", status.Code(err))
+	}
+}
+
+// compensate 在后台释放预占（使用独立 context，不受请求取消影响）。
+func (s *orderService) compensate(orderID, reason string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, err := s.inventory.Release(ctx, &inventoryv1.ReleaseRequest{OrderId: orderID, Reason: reason})
+		result := "ok"
+		if err != nil {
+			result = "failed" // 失败也没关系：预占 TTL 到期后 inventory 会自动释放
+			slog.Warn("compensation failed, reservation will expire by TTL", "order_id", orderID, "err", err)
+		}
+		compensations.WithLabelValues(result).Inc()
+	}()
+}
+
+func (s *orderService) mapDBErr(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch {
+		case strings.HasPrefix(pgErr.Message, "order_quota_exceeded"):
+			ordersPlaced.WithLabelValues("quota_exceeded").Inc()
+			return status.Error(codes.ResourceExhausted, pgErr.Message)
+		case pgErr.Code == "23503":
+			return status.Error(codes.InvalidArgument, pgErr.Message)
+		}
+	}
+	ordersPlaced.WithLabelValues("error").Inc()
+	return status.Errorf(codes.Internal, "place order: %v", err)
+}
+
+// GetOrder 读取订单与明细。
+func (s *orderService) GetOrder(ctx context.Context, id string) (*orderv1.Order, error) {
+	if _, err := uuid.Parse(id); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "order_id must be a UUID")
+	}
+	o := &orderv1.Order{}
+	var created time.Time
+	err := s.db.QueryRow(ctx,
+		`SELECT id::text, customer_id::text, status, subtotal_cents, discount_cents, total_cents, pricing_degraded, created_at
+		   FROM order_svc.orders WHERE id = $1`, id).
+		Scan(&o.OrderId, &o.CustomerId, &o.Status, &o.SubtotalCents, &o.DiscountCents, &o.TotalCents, &o.PricingDegraded, &created)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, status.Error(codes.NotFound, "order not found")
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "get order: %v", err)
+	}
+	o.CreatedAt = created.UTC().Format(time.RFC3339Nano)
+	rows, err := s.db.Query(ctx, `SELECT product_id::text, quantity, unit_price_cents FROM order_svc.order_items WHERE order_id = $1`, id)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "get items: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		it := &orderv1.OrderItem{}
+		if err := rows.Scan(&it.ProductId, &it.Quantity, &it.UnitPriceCents); err != nil {
+			return nil, status.Errorf(codes.Internal, "scan item: %v", err)
+		}
+		o.Items = append(o.Items, it)
+	}
+	return o, rows.Err()
+}
+
+// grpcHandler 是 gRPC 入口适配层。
+type grpcHandler struct {
+	orderv1.UnimplementedOrderServiceServer
+	svc *orderService
+}
+
+func (h *grpcHandler) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRequest) (*orderv1.PlaceOrderResponse, error) {
+	o, err := h.svc.PlaceOrder(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return &orderv1.PlaceOrderResponse{Order: o}, nil
+}
+
+func (h *grpcHandler) GetOrder(ctx context.Context, req *orderv1.GetOrderRequest) (*orderv1.GetOrderResponse, error) {
+	o, err := h.svc.GetOrder(ctx, req.GetOrderId())
+	if err != nil {
+		return nil, err
+	}
+	return &orderv1.GetOrderResponse{Order: o}, nil
+}
