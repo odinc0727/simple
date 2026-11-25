@@ -257,6 +257,44 @@ services:
       retries: 20
 
   # ---------------------------------------------------------------------------
+  # Node.js + TypeScript GraphQL BFF（graphql-yoga）：:4000 /graphql /healthz /readyz /metrics
+  # ---------------------------------------------------------------------------
+  bff:
+    build:
+      context: ../..
+      dockerfile: services/bff/Dockerfile
+    image: simple/bff:dev
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://bff_reader:bff_reader@postgres:5432/simple?application_name=bff
+      ORDER_ADDR: dns:///order:9090
+      RECOMMENDATION_ADDR: dns:///recommendation:8004
+      PAYMENT_SIMULATOR: "true"                 # 仅演示环境
+      PAYMENT_ADAPTER_URL: http://payment-adapter:8080
+      PAYMENT_HMAC_SECRET: dev-only-secret
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+    ports: ["127.0.0.1:4000:4000"]
+    depends_on:
+      order: { condition: service_healthy }
+      recommendation: { condition: service_healthy }
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4000/readyz"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  # React 前端（Vite 构建 → nginx），/graphql 反向代理到 bff。浏览器打开 http://localhost:8088
+  web:
+    build: ../../services/web
+    image: simple/web:dev
+    restart: unless-stopped
+    ports: ["127.0.0.1:8088:8080"]
+    depends_on:
+      bff: { condition: service_healthy }
+
+  # ---------------------------------------------------------------------------
   # 压测（按需启用：--profile load）
   # ---------------------------------------------------------------------------
   k6:

@@ -38,6 +38,12 @@ scrape_configs:
       - targets: ["recommendation:8004"]
         labels: { service: recommendation }
 
+  # Node.js GraphQL BFF：graphql-yoga Prometheus 插件 + prom-client 默认进程指标
+  - job_name: bff
+    static_configs:
+      - targets: ["bff:4000"]
+        labels: { service: bff }
+
   # C 服务：payment-adapter 手写 Prometheus 文本格式
   - job_name: c-services
     static_configs:
