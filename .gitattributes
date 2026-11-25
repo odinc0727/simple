@@ -1,0 +1,4 @@
+# 统一使用 LF 行尾，避免 Mac / WSL / Windows 之间来回切换导致 diff 噪音
+# 文档：https://git-scm.com/docs/gitattributes
+* text=auto eol=lf
+*.sh text eol=lf

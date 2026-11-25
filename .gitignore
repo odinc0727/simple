@@ -1,0 +1,35 @@
+# ---- 通用 ----
+.DS_Store
+*.log
+*.tmp
+.env
+.env.*
+!.env.example
+
+# ---- Go ----
+/services/*/bin/
+*.test
+*.out
+coverage.*
+
+# ---- C / C++（CMake 构建目录统一叫 _build，避免与 build/ 等通用名混淆）----
+_build/
+cmake-build-*/
+*.o
+*.a
+*.so
+
+# ---- Python ----
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# ---- Node.js / 前端 ----
+node_modules/
+dist/
+.vite/
+
+# ---- 压测与诊断产物 ----
+/loadtest/results/
+/diagnostics/out/
