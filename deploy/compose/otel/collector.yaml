@@ -1,0 +1,109 @@
+# =============================================================================
+# OpenTelemetry Collector（contrib 发行版 0.166.0）
+#   配置结构：https://opentelemetry.io/docs/collector/configuration/
+#
+# traces：各服务 OTLP → 本 Collector → Tempo
+# logs：  filelog 读取 Docker json-file 日志（/var/lib/docker/containers）→ 解析 → Loki 原生 OTLP 端点
+#   - 服务名：compose 的 logging.options.labels=com.docker.compose.service 使每行带 attrs.<label>，映射为 service.name
+#   - 业务日志本身是 JSON：解析出 level / trace_id / span_id，trace_parser 写入 LogRecord 的 TraceId/SpanId，
+#     Loki 将其存为结构化元数据 trace_id，Grafana 据此在日志 ↔ 链路之间跳转
+#   filelog：https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/filelogreceiver
+#   stanza 算子：https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/pkg/stanza/docs/operators/README.md
+#   Loki OTLP 接入：https://grafana.com/docs/loki/latest/send-data/otel/
+# =============================================================================
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+  file_log/docker:
+    include: [/var/lib/docker/containers/*/*-json.log]
+    start_at: end
+    include_file_path: false
+    operators:
+      # 1) Docker json-file 一行：{"log":"...","stream":"stdout","attrs":{...},"time":"..."}
+      - type: json_parser
+        id: docker
+        on_error: send_quiet
+        timestamp:
+          parse_from: attributes.time
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05.999999999Z07:00'
+      - type: move
+        id: service
+        if: 'attributes.attrs != nil and attributes.attrs["com.docker.compose.service"] != nil'
+        from: attributes.attrs["com.docker.compose.service"]
+        to: resource["service.name"]
+      - type: move
+        id: body
+        if: 'attributes.log != nil'
+        from: attributes.log
+        to: body
+      - type: remove
+        id: drop-attrs
+        if: 'attributes.attrs != nil'
+        field: attributes.attrs
+      - type: remove
+        id: drop-time
+        if: 'attributes.time != nil'
+        field: attributes.time
+      # 2) 应用日志是 JSON 时进一步解析（Go slog / Python / Node / C 服务均输出 JSON）
+      - type: json_parser
+        id: app
+        if: 'body matches "^\\s*\\{"'
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+      - type: trace_parser
+        if: 'attributes.trace_id != nil'
+        trace_id: { parse_from: attributes.trace_id }
+        span_id: { parse_from: attributes.span_id }
+        on_error: send_quiet
+      - type: severity_parser
+        if: 'attributes.level != nil'
+        parse_from: attributes.level
+        on_error: send_quiet
+
+processors:
+  # 先限内存再批处理：https://github.com/open-telemetry/opentelemetry-collector/tree/main/processor/memorylimiterprocessor
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+  batch:
+    timeout: 2s
+    send_batch_size: 2048
+  resource/namespace:
+    attributes:
+      - { key: service.namespace, value: simple, action: upsert }
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true }
+    sending_queue: { enabled: true, queue_size: 5000 }
+    retry_on_failure: { enabled: true }
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+    sending_queue: { enabled: true, queue_size: 5000 }
+    retry_on_failure: { enabled: true }
+
+extensions:
+  health_check: { endpoint: 0.0.0.0:13133 }
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      readers:
+        - pull: { exporter: { prometheus: { host: 0.0.0.0, port: 8888 } } }
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/namespace, batch]
+      exporters: [otlp_grpc/tempo]
+    logs:
+      receivers: [otlp, file_log/docker]
+      processors: [memory_limiter, resource/namespace, batch]
+      exporters: [otlp_http/loki]

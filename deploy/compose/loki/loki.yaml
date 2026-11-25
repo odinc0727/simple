@@ -1,0 +1,49 @@
+# =============================================================================
+# Grafana Loki 3.7 单体模式，本地文件系统存储（开发用）
+#   配置参考：https://grafana.com/docs/loki/latest/configure/
+#   OTLP 接入与结构化元数据：https://grafana.com/docs/loki/latest/send-data/otel/
+#                            https://grafana.com/docs/loki/latest/get-started/labels/structured-metadata/
+# =============================================================================
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore: { store: inmemory }
+
+schema_config:
+  configs:
+    - from: "2026-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index: { prefix: index_, period: 24h }
+
+limits_config:
+  allow_structured_metadata: true      # OTLP 日志属性（含 trace_id）存为结构化元数据
+  volume_enabled: true
+  retention_period: 72h
+  # 只把少量低基数资源属性提升为索引标签（service_name 默认已是标签）
+  otlp_config:
+    resource_attributes:
+      attributes_config:
+        - action: index_label
+          attributes: [service.namespace]
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+analytics:
+  reporting_enabled: false

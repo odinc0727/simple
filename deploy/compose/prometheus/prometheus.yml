@@ -38,6 +38,16 @@ scrape_configs:
       - targets: ["recommendation:8004"]
         labels: { service: recommendation }
 
+  # 可观测性组件自身：Collector 内部指标（接收 / 导出 / 丢弃计数）、Tempo、Loki
+  - job_name: telemetry
+    static_configs:
+      - targets: ["otel-collector:8888"]
+        labels: { service: otel-collector }
+      - targets: ["tempo:3200"]
+        labels: { service: tempo }
+      - targets: ["loki:3100"]
+        labels: { service: loki }
+
   # Node.js GraphQL BFF：graphql-yoga Prometheus 插件 + prom-client 默认进程指标
   - job_name: bff
     static_configs:

@@ -17,8 +17,25 @@ x-go-env: &go-env
   # 优雅停机等待时间（与下面 stop_grace_period 配合）
   SHUTDOWN_TIMEOUT: 20s
 
+# 统一日志驱动：json-file + 轮转；labels 让每行日志带上 compose 服务名（OTel Collector 据此设置 service.name）
+#   https://docs.docker.com/engine/logging/drivers/json-file/
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+    labels: com.docker.compose.service
+
+# Go / Python / Node 服务共用的 OpenTelemetry 环境变量（标准 SDK 变量）
+#   https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/
+# 不启用 obs profile 时可设 OTEL_SDK_DISABLED=true，避免导出失败的告警日志
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+  OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+
 services:
   postgres:
+    logging: *default-logging
     build: ../../docker/postgres
     image: simple/postgres:19-postgis3.7-pgvector0.8.7
     environment:
@@ -41,6 +58,7 @@ services:
       retries: 30
 
   migrate:
+    logging: *default-logging
     image: simple/postgres:19-postgis3.7-pgvector0.8.7
     depends_on:
       postgres: { condition: service_healthy }
@@ -56,6 +74,7 @@ services:
     restart: "no"
 
   rabbitmq:
+    logging: *default-logging
     image: rabbitmq:4.4.1-management
     hostname: rabbitmq          # RabbitMQ 节点名依赖 hostname，固定后数据卷可复用
     # 用户、交换机、备用交换机策略来自 definitions.json（见 rabbitmq/rabbitmq.conf 注释）
@@ -80,6 +99,7 @@ services:
   # 内置运维页面（同业务端口）：/health /status /vars /brpc_metrics /threads /flags
   # ---------------------------------------------------------------------------
   promotion:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/brpc.Dockerfile
@@ -97,6 +117,7 @@ services:
       retries: 20
 
   pricing:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/brpc.Dockerfile
@@ -116,6 +137,7 @@ services:
       retries: 20
 
   risk:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/brpc.Dockerfile
@@ -133,6 +155,7 @@ services:
       retries: 20
 
   recommendation:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/brpc.Dockerfile
@@ -157,6 +180,7 @@ services:
   # C 服务：payment-adapter（支付回调验签 + outbox relay），:8080 /v1/payments/callback /healthz /readyz /metrics
   # ---------------------------------------------------------------------------
   payment-adapter:
+    logging: *default-logging
     build: ../../services/payment-adapter
     image: simple/payment-adapter:dev
     cap_add: [SYS_PTRACE]
@@ -180,6 +204,7 @@ services:
   # Go 服务：:8080 HTTP（业务 + /healthz /readyz /metrics /debug/pprof），:9090 gRPC
   # ---------------------------------------------------------------------------
   inventory:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/go.Dockerfile
@@ -187,7 +212,7 @@ services:
     image: simple/inventory:dev
     restart: unless-stopped
     environment:
-      <<: *go-env
+      <<: [*go-env, *otel-env]
       DATABASE_URL: postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30
       AMQP_URL: amqp://simple:simple@rabbitmq:5672/
       EXPIRY_INTERVAL: 30s
@@ -203,6 +228,7 @@ services:
       retries: 20
 
   order:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/go.Dockerfile
@@ -210,7 +236,7 @@ services:
     image: simple/order:dev
     restart: unless-stopped
     environment:
-      <<: *go-env
+      <<: [*go-env, *otel-env]
       DATABASE_URL: postgres://order_svc:order_svc@postgres:5432/simple?application_name=order&pool_max_conns=40
       AMQP_URL: amqp://simple:simple@rabbitmq:5672/
       INVENTORY_ADDR: dns:///inventory:9090
@@ -238,11 +264,13 @@ services:
   # Python 服务：notification（消费 order.created，:8080 /healthz /readyz /metrics）
   # ---------------------------------------------------------------------------
   notification:
+    logging: *default-logging
     build: ../../services/notification
     image: simple/notification:dev
     restart: unless-stopped
     cap_add: [SYS_PTRACE]          # py-spy dump 需要附加到进程
     environment:
+      <<: *otel-env
       DATABASE_URL: postgresql://notification_svc:notification_svc@postgres:5432/simple?application_name=notification
       AMQP_URL: amqp://simple:simple@rabbitmq:5672/
     ports: ["127.0.0.1:8083:8080"]
@@ -260,6 +288,7 @@ services:
   # Node.js + TypeScript GraphQL BFF（graphql-yoga）：:4000 /graphql /healthz /readyz /metrics
   # ---------------------------------------------------------------------------
   bff:
+    logging: *default-logging
     build:
       context: ../..
       dockerfile: services/bff/Dockerfile
@@ -272,8 +301,7 @@ services:
       PAYMENT_SIMULATOR: "true"                 # 仅演示环境
       PAYMENT_ADAPTER_URL: http://payment-adapter:8080
       PAYMENT_HMAC_SECRET: dev-only-secret
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
-      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
+      <<: *otel-env
     ports: ["127.0.0.1:4000:4000"]
     depends_on:
       order: { condition: service_healthy }
@@ -287,6 +315,7 @@ services:
 
   # React 前端（Vite 构建 → nginx），/graphql 反向代理到 bff。浏览器打开 http://localhost:8088
   web:
+    logging: *default-logging
     build: ../../services/web
     image: simple/web:dev
     restart: unless-stopped
@@ -298,6 +327,7 @@ services:
   # 压测（按需启用：--profile load）
   # ---------------------------------------------------------------------------
   k6:
+    logging: *default-logging
     image: grafana/k6:2.4.0
     profiles: ["load"]
     volumes: ["../../loadtest:/scripts:ro"]
@@ -310,6 +340,7 @@ services:
   #   Grafana    http://localhost:3000  （admin/admin，看板 “simple 总览”）
   # ---------------------------------------------------------------------------
   prometheus:
+    logging: *default-logging
     image: prom/prometheus:v3.16.0
     profiles: ["obs"]
     command:
@@ -321,6 +352,7 @@ services:
     ports: ["127.0.0.1:9090:9090"]
 
   grafana:
+    logging: *default-logging
     image: grafana/grafana:13.3.2
     profiles: ["obs"]
     environment:
@@ -329,14 +361,56 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:3000:3000"]
-    depends_on: [prometheus]
+    depends_on: [prometheus, tempo, loki]
 
   postgres-exporter:
+    logging: *default-logging
     image: prometheuscommunity/postgres-exporter:v0.21.1
     profiles: ["obs"]
     environment:
       DATA_SOURCE_NAME: postgresql://postgres:postgres@postgres:5432/simple?sslmode=disable
 
+  # ---------------------------------------------------------------------------
+  # 链路与日志（--profile obs）
+  #   otel-collector：OTLP 4317/4318 接收 span；filelog 采集所有容器日志 → Loki
+  #   tempo：链路存储（Grafana 数据源 Tempo）   loki：日志存储（Grafana 数据源 Loki）
+  # ---------------------------------------------------------------------------
+  otel-collector:
+    logging: *default-logging
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    profiles: ["obs"]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    user: "0"                      # 读取 /var/lib/docker/containers 需要 root（仅本地开发；K8S 中用 DaemonSet + hostPath）
+    volumes:
+      - ./otel/collector.yaml:/etc/otelcol/config.yaml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    ports: ["127.0.0.1:4317:4317", "127.0.0.1:4318:4318"]
+    depends_on: [tempo, loki]
+
+  tempo:
+    logging: *default-logging
+    image: grafana/tempo:3.1.1
+    profiles: ["obs"]
+    command: ["-target=all", "-config.file=/etc/tempo.yaml"]
+    user: "0"
+    volumes:
+      - ./tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempodata:/var/tempo
+    ports: ["127.0.0.1:3200:3200"]
+
+  loki:
+    logging: *default-logging
+    image: grafana/loki:3.7.10
+    profiles: ["obs"]
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    user: "0"
+    volumes:
+      - ./loki/loki.yaml:/etc/loki/loki.yaml:ro
+      - lokidata:/loki
+    ports: ["127.0.0.1:3100:3100"]
+
 volumes:
   pgdata: {}
   rabbitdata: {}
+  tempodata: {}
+  lokidata: {}

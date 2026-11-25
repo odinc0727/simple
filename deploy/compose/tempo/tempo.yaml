@@ -1,0 +1,25 @@
+# =============================================================================
+# Grafana Tempo 3.1 单体模式（monolithic，单进程，无需 Kafka），本地文件存储
+#   https://grafana.com/docs/tempo/latest/set-up-for-tracing/setup-tempo/deploy/locally/linux/
+#   配置参考：https://grafana.com/docs/tempo/latest/configuration/
+# =============================================================================
+stream_over_http_enabled: true
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc: { endpoint: "0.0.0.0:4317" }
+        http: { endpoint: "0.0.0.0:4318" }
+
+storage:
+  trace:
+    backend: local
+    wal: { path: /var/tempo/wal }
+    local: { path: /var/tempo/blocks }
+
+usage_report:
+  reporting_enabled: false
