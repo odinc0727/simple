@@ -14,6 +14,17 @@
 #   由 scripts/gen-secrets.py 生成（scripts/compose-up.sh 会自动调用）。缺失时 compose 直接报错
 #   "run scripts/gen-secrets.py first"（${VAR:?msg} 语法）。说明见 docs/secrets.md
 #   变量插值：https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/
+#
+# 启动顺序（OTel Collector）：
+#   各服务对 otel-collector 声明 depends_on { required: false }：带 --profile obs 启动时先起 Collector 再起服务；
+#   不带 obs 时该依赖被忽略、不报错。https://docs.docker.com/reference/compose-file/services/#required
+#   为什么需要：Go / Node / Python 的 OTLP/gRPC 导出器在启动时解析 otel-collector。若此时 Collector 不存在，
+#   Docker 内置 DNS 会把查询转发给宿主机解析器；在会“对任意域名返回地址”的网络里（实测 box 的出口代理把
+#   未知域名解析为 198.18.0.1），gRPC 连上的是代理而不是 Collector，之后每次导出都得到
+#   “unexpected HTTP status code 500 … missing HTTP content-type”，且连接不断开、不会重新解析——Collector 后来
+#   启动也收不到这些服务的 span（C++ / C 的 OTLP/HTTP 每次请求重新解析，不受影响）。2026-11-25 复现。
+#   后启动 obs 的情况由 scripts/compose-up.sh 处理：不带 obs 时设 OTEL_SDK_DISABLED=true，之后带 obs 启动时
+#   该变量变为 false，服务配置变化 → Compose 重建这些服务，并按上面的依赖先起 Collector。
 # =============================================================================
 name: simple
 
@@ -139,6 +150,8 @@ services:
       interval: 5s
       timeout: 2s
       retries: 20
+    depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
 
   pricing:
     logging: *default-logging
@@ -153,6 +166,7 @@ services:
     command: ["--port=8001", "--promotion_addr=promotion:8002", "--promotion_timeout_ms=100"]
     ports: ["127.0.0.1:8001:8001"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       promotion: { condition: service_healthy }
     stop_grace_period: 20s
     healthcheck:
@@ -179,6 +193,8 @@ services:
       interval: 5s
       timeout: 2s
       retries: 20
+    depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
 
   recommendation:
     logging: *default-logging
@@ -195,6 +211,7 @@ services:
       DATABASE_URL: postgresql://recommendation_svc:${DB_PASSWORD_RECOMMENDATION_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=recommendation
     ports: ["127.0.0.1:8004:8004"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
     stop_grace_period: 20s
     healthcheck:
@@ -221,6 +238,7 @@ services:
       PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:?run scripts/gen-secrets.py first}
     ports: ["127.0.0.1:8085:8080"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
     stop_grace_period: 15s
@@ -248,6 +266,7 @@ services:
       EXPIRY_INTERVAL: 30s
     ports: ["127.0.0.1:8082:8080", "127.0.0.1:9092:9090"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
     stop_grace_period: 25s
@@ -281,6 +300,7 @@ services:
       KAFKA_BROKERS: kafka:9092
     ports: ["127.0.0.1:8081:8080", "127.0.0.1:9091:9090"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
       inventory: { condition: service_healthy }
@@ -308,6 +328,7 @@ services:
       AMQP_URL: amqp://${RABBITMQ_USER:?run scripts/gen-secrets.py first}:${RABBITMQ_PASSWORD:?run scripts/gen-secrets.py first}@rabbitmq:5672/
     ports: ["127.0.0.1:8083:8080"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
       rabbitmq: { condition: service_healthy }
     stop_grace_period: 20s
@@ -384,6 +405,7 @@ services:
       KAFKA_BROKERS: kafka:9092
     ports: ["127.0.0.1:8086:8080"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
       kafka-init: { condition: service_completed_successfully }
     stop_grace_period: 25s
@@ -413,6 +435,7 @@ services:
       <<: *otel-env
     ports: ["127.0.0.1:4000:4000"]
     depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       order: { condition: service_healthy }
       recommendation: { condition: service_healthy }
     stop_grace_period: 15s
