@@ -126,6 +126,21 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 
 网关限流 / 网关熔断（APISIX）与网格异常检测 / 重试 / 超时（Istio）演练见 [deploy/k8s/README.md](deploy/k8s/README.md)。
 
+## CI 与单元测试
+
+工作流 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（push 到 main / PR / 手动触发）：三个 job 都只调用 `scripts/ci/*.sh`，
+工具链全部是固定版本的 Docker 镜像，本地与 CI 行为一致，宿主机只需 docker、curl、python3。
+
+| Job | 脚本 | 内容 |
+|---|---|---|
+| lint | `scripts/ci/lint.sh` | gofmt、go vet；ruff（[`ruff.toml`](ruff.toml)）；shellcheck；actionlint；bff / web `tsc --noEmit`；kustomize 渲染全部 K8S 入口 |
+| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`internal/platform`、`services/order`）；`scripts/tests`（gen-secrets）；notification 日志格式；bff 配置（`node --test`） |
+| compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建 bRPC 基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ smoke、GraphQL smoke、db-check、verify-tracing；失败时打印容器状态与日志 |
+
+本地验证：直接运行上述脚本；或用 [act](https://nektosact.com/) 跑 lint / unit
+（`act -j lint --bind -P ubuntu-24.04=catthehacker/ubuntu:act-24.04`，`--bind` 让容器内 `docker run -v $PWD` 的路径与宿主一致）。
+compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job 容器里无法访问，请直接运行脚本。
+
 ## 当前进度（2026-11-26）
 
 | 里程碑 | 状态 |

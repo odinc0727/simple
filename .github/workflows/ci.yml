@@ -1,0 +1,54 @@
+# =============================================================================
+# CI：lint → 单元测试 → compose 端到端冒烟
+# 每个 job 只是调用 scripts/ci/*.sh：同一套脚本在本地（scripts/ci/lint.sh 等）与 CI 中行为一致，
+#   工具链全部以固定版本 Docker 镜像运行，runner 只需 docker（GitHub ubuntu-24.04 runner 自带 docker + compose v2）。
+# 语法参考：https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions
+# runner 镜像清单：https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md
+# 本地验证：nektos/act（https://nektosact.com/）—— lint / unit 可用 `act -j lint --bind` 运行；
+#   compose-smoke 需要宿主机端口（localhost:8080 等），请直接运行 scripts/ci/compose-smoke.sh。
+# =============================================================================
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# 同一分支 / PR 的新提交取消旧运行：https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7      # https://github.com/actions/checkout
+      - name: Install kustomize          # 用于渲染全部 K8S 入口；https://kubectl.docs.kubernetes.io/installation/kustomize/binaries/
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh | bash -s -- 5.8.3 /usr/local/bin
+          kustomize version
+      - run: scripts/ci/lint.sh
+
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/ci/unit.sh
+
+  compose-smoke:
+    needs: [lint, unit]
+    runs-on: ubuntu-24.04
+    # C++ 基础镜像（bRPC + OpenTelemetry C++）从源码编译，冷缓存较慢
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build, start and smoke-test the whole stack
+        # --fresh：全新数据卷；脚本内 gen-secrets.py 生成本次运行专用的随机密钥（不使用任何仓库内置密钥）
+        run: scripts/ci/compose-smoke.sh --fresh --down
