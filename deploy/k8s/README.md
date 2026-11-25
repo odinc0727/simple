@@ -138,6 +138,9 @@ kubectl -n simple exec deploy/pricing -c istio-proxy -- pilot-agent request GET 
 #   实测：1
 kubectl delete -f deploy/k8s/demos/promotion-dead.yaml
 ```
+2026-11-25（UTC-8）原样重跑：健康端点 `cx_connect_fail::0 health_flags::healthy`，坏端点 `cx_connect_fail::5`、
+`health_flags::/failed_outlier_check`，`ejections_enforced_consecutive_gateway_failure: 1`，与上面一致。
+`pilot-agent request` 会在 stderr 打印一行 `GOMEMLIMIT is already set` 的 INFO 日志，可忽略。
 
 > 局限：TCP 层异常检测只影响**新连接**；pricing 已建立的 bRPC 长连接不受影响。
 
@@ -147,12 +150,26 @@ kubectl delete -f deploy/k8s/demos/promotion-dead.yaml
 
 ```bash
 kubectl apply -f deploy/k8s/demos/recommendation-tight-pool.yaml
-# 并发 60 个 GraphQL 商品列表（每个商品查相似推荐）
-#   实测：60/60 HTTP 200；300 个相似列表中 177 个为空（BFF 降级），bff_degraded_total{reason="recommendation_unavailable"} 177→389
-#   bff sidecar 访问日志 750 条 response_flags=UO；upstream_rq_active_overflow 631
-#   （注意：被触发的是 active 溢出，不是 upstream_rq_pending_overflow——后者只到 4；proxyStatsMatcher 需包含 .*overflow.*）
+# 直接打 bff（port-forward 绕过 APISIX：网关按 IP 限流 20 rps/突发 10，60 并发会先被 429，看不到网格连接池效果）
+kubectl -n simple port-forward deploy/bff 14000:4000 &
+curl -s localhost:14000/metrics | grep 'bff_degraded_total{reason="recommendation_unavailable"'   # 记下起始值（首次降级前不存在该序列）
+# 并发 60 个 GraphQL 商品列表（5 个商品，每个查 3 个相似推荐 → 共 300 次 bff→recommendation gRPC）
+Q='{"query":"{ products { id similar(limit: 3) { id } } }"}'
+seq 1 60 | xargs -P 60 -I{} curl -s -o /tmp/r{}.json -w '%{http_code}\n' localhost:14000/graphql \
+  -H 'content-type: application/json' -d "$Q" | sort | uniq -c
+cat /tmp/r*.json | grep -o '"similar":\[\]' | wc -l                     # 空的相似列表数（= 被降级的次数）
+curl -s localhost:14000/metrics | grep 'bff_degraded_total{reason="recommendation_unavailable"'
+kubectl -n simple exec deploy/bff -c istio-proxy -- pilot-agent request GET stats | grep 'recommendation.*overflow'
+kubectl -n simple logs deploy/bff -c istio-proxy --since=2m | grep -c '"response_flags":"UO"'
 kustomize build deploy/k8s/mesh | kubectl apply -f -      # 恢复
+kill %1; rm -f /tmp/r*.json
 ```
+实测（2026-11-25，UTC-8，重跑上述命令原文）：60/60 HTTP 200；300 个相似列表中 211 个为空（BFF 降级，页面仍可用）；
+`bff_degraded_total{reason="recommendation_unavailable"}` 从无到 211；bff sidecar 2 分钟内访问日志 658 条 `response_flags=UO`；
+`upstream_rq_active_overflow` 655、`upstream_rq_pending_overflow` 4（Envoy 计数器自 sidecar 启动累计）。
+被触发的主要是 **active 溢出**（`http2MaxRequests: 1`），不是 pending 溢出；proxyStatsMatcher 需包含 `.*overflow.*` 才能看到这些统计。
+紧接着按本节代码块原文再跑一次：60/60 HTTP 200，空列表 197，计数器 211→408（增量 197，与空列表数一致），
+`upstream_rq_active_overflow` 累计到 1356。上一版文档只有注释没有实际命令，本次补齐；空列表数取决于并发时序，每次不同。
 
 ## 8. 链路追踪 / 日志（集群内）
 
