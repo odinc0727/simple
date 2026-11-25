@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5"
@@ -11,6 +10,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	amqp "github.com/rabbitmq/amqp091-go"
+
+	"simple/internal/platform"
 )
 
 // paymentConsumer 消费 payment-adapter（C）发出的 payment.succeeded / payment.failed，
@@ -55,7 +56,8 @@ func (c *paymentConsumer) Handle(ctx context.Context, d amqp.Delivery) error {
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		headers, _ := json.Marshal(map[string]any{"traceparent": fmt.Sprint(d.Headers["traceparent"])})
+		// 当前 ctx 已含 consumer span（platform.Consume 从消息头提取），注入后 order.paid/cancelled 事件继续同一条 trace
+		headers, _ := json.Marshal(platform.InjectMap(ctx, nil))
 		var status string
 		if err := tx.QueryRow(ctx, `SELECT order_svc.apply_payment($1, $2, $3, $4, $5)`,
 			ev.OrderID, ev.PaymentID, eventType == "payment.succeeded", ev.AmountCents, headers).Scan(&status); err != nil {

@@ -13,6 +13,9 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 
 	"simple/internal/platform"
 )
@@ -168,11 +171,22 @@ func (r *outboxRelay) relayOnce(parent context.Context) (int, error) {
 		// AMQP 的 timestamp 属性只有秒级精度，另外放一个毫秒级创建时间头，供消费端计算端到端延迟
 		hdr := amqp.Table{"x-created-at-ms": m.createdAt.UnixMilli()}
 		var raw map[string]any
+		strs := map[string]string{}
 		if json.Unmarshal(m.headers, &raw) == nil {
 			for k, v := range raw {
 				hdr[k] = fmt.Sprint(v)
+				strs[k] = fmt.Sprint(v)
 			}
 		}
+		// producer span：父节点是下单请求的 span（来自 outbox.headers.traceparent），
+		// 然后把 producer span 自身注入消息头，消费端的 consumer span 挂在它下面
+		pctx, span := platform.Tracer().Start(platform.ExtractMap(ctx, strs), "publish "+m.eventType,
+			trace.WithSpanKind(trace.SpanKindProducer),
+			trace.WithAttributes(attribute.String("messaging.system", "rabbitmq"),
+				attribute.String("messaging.destination.name", platform.EventsExchange),
+				attribute.String("messaging.message.id", m.id)))
+		otel.GetTextMapPropagator().Inject(pctx, platform.AMQPCarrier(hdr))
+		span.End()
 		confirms[i], pubErrs[i] = ch.PublishWithDeferredConfirmWithContext(ctx, platform.EventsExchange, m.eventType, false, false,
 			amqp.Publishing{
 				ContentType:  "application/json",

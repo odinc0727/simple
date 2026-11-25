@@ -21,6 +21,7 @@ import (
 	orderv1 "simple/gen/go/simple/order/v1"
 	pricingv1 "simple/gen/go/simple/pricing/v1"
 	riskv1 "simple/gen/go/simple/risk/v1"
+	"simple/internal/platform"
 )
 
 var (
@@ -116,7 +117,8 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 
 	// ---- 4. 原子写 订单 + 明细 + outbox ----
 	itemsJSON, _ := json.Marshal(items)
-	headersJSON, _ := json.Marshal(map[string]string{"source": "order"})
+	// 把当前 span 的 traceparent 随 outbox 行落库，relay 发布时继续这条链路
+	headersJSON, _ := json.Marshal(platform.InjectMap(ctx, map[string]string{"source": "order"}))
 	var idemKey *string
 	if k := strings.TrimSpace(req.GetIdempotencyKey()); k != "" {
 		idemKey = &k
@@ -154,7 +156,7 @@ func (s *orderService) quote(ctx context.Context, customerID string, items []pla
 	resp, err := s.pricing.Quote(qctx, qreq)
 	if err != nil {
 		degradations.WithLabelValues("pricing_unavailable").Inc()
-		slog.Warn("pricing unavailable, degrade to list price", "err", err)
+		slog.WarnContext(ctx, "pricing unavailable, degrade to list price", "err", err)
 		return subtotal, 0, true
 	}
 	if resp.GetPromotionDegraded() {

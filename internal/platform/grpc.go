@@ -6,6 +6,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
@@ -26,10 +27,12 @@ var (
 	}, []string{"method", "code"})
 )
 
-// ServerOptions 返回服务端拦截器（指标）与 keepalive 参数。
+// ServerOptions 返回服务端拦截器（指标）、OpenTelemetry StatsHandler（链路）与 keepalive 参数。
 // keepalive：https://grpc.io/docs/guides/keepalive/
+// otelgrpc：https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc
 func ServerOptions() []grpc.ServerOption {
 	return []grpc.ServerOption{
+		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
 			start := time.Now()
 			resp, err := h(ctx, req)
@@ -39,6 +42,12 @@ func ServerOptions() []grpc.ServerOption {
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 5 * time.Minute, Time: 30 * time.Second, Timeout: 10 * time.Second}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
 	}
+}
+
+// ClientTracing 返回客户端 OpenTelemetry StatsHandler：创建 client span 并在 metadata 中注入 traceparent
+// （bRPC 服务端目前不解析 traceparent，链路在 C++ 服务处只体现为一个 client span）。
+func ClientTracing() grpc.DialOption {
+	return grpc.WithStatsHandler(otelgrpc.NewClientHandler())
 }
 
 // ClientMetricsInterceptor 记录客户端调用耗时与状态码。

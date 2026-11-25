@@ -42,6 +42,8 @@ import (
 func main() {
 	log := platform.NewLogger("order")
 	ctx := context.Background()
+	// OpenTelemetry：在创建连接池 / gRPC 客户端之前初始化（OTEL_EXPORTER_OTLP_ENDPOINT 指向 Collector）
+	shutdownTracing := platform.InitTracing(ctx, "order")
 
 	pool, err := platform.NewPool(ctx, platform.Env("DATABASE_URL",
 		"postgres://order_svc:order_svc@postgres:5432/simple?application_name=order&pool_max_conns=40"))
@@ -58,6 +60,7 @@ func main() {
 	// gRPC 客户端：grpc.NewClient 是惰性连接（不阻塞启动），下游暂不可用时由重试策略与超时兜底。
 	// 文档：https://pkg.go.dev/google.golang.org/grpc#NewClient
 	dialOpts := []grpc.DialOption{
+		platform.ClientTracing(),                                 // OTel client span + traceparent 注入
 		grpc.WithTransportCredentials(insecure.NewCredentials()), // 集群内 mTLS 由 Istio sidecar 负责
 		grpc.WithDefaultServiceConfig(platform.DefaultServiceConfig),
 		grpc.WithChainUnaryInterceptor(platform.ClientMetricsInterceptor),
@@ -119,7 +122,7 @@ func main() {
 					(&paymentConsumer{db: pool}).Handle)
 			},
 		},
-		Cleanup: []func(){func() { _ = invConn.Close(); _ = priceConn.Close(); _ = riskConn.Close() }, broker.Close, pool.Close},
+		Cleanup: []func(){func() { _ = invConn.Close(); _ = priceConn.Close(); _ = riskConn.Close() }, broker.Close, pool.Close, platform.FlushTracing(shutdownTracing)},
 	}
 	if err := app.Run(); err != nil {
 		slog.Error("exited with error", "err", err)

@@ -31,6 +31,8 @@ import (
 func main() {
 	log := platform.NewLogger("inventory")
 	ctx := context.Background()
+	// OpenTelemetry：在创建连接池 / gRPC 客户端之前初始化（OTEL_EXPORTER_OTLP_ENDPOINT 指向 Collector）
+	shutdownTracing := platform.InitTracing(ctx, "inventory")
 
 	pool, err := platform.NewPool(ctx, platform.Env("DATABASE_URL",
 		"postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30"))
@@ -68,7 +70,7 @@ func main() {
 			},
 			func(ctx context.Context) { runExpiryJob(ctx, pool, expiryEvery) },
 		},
-		Cleanup: []func(){broker.Close, pool.Close},
+		Cleanup: []func(){broker.Close, pool.Close, platform.FlushTracing(shutdownTracing)},
 	}
 	if err := app.Run(); err != nil {
 		slog.Error("exited with error", "err", err)

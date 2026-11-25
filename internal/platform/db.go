@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -25,6 +26,8 @@ func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	// 每条连接设置语句超时：任何 SQL 最多 5s，防止慢查询拖垮连接池
 	cfg.ConnConfig.RuntimeParams["statement_timeout"] = "5000"
 	cfg.ConnConfig.RuntimeParams["lock_timeout"] = "2000"
+	// 每条 SQL 生成一个 span（db.query.text 含参数占位符，不含参数值）：https://github.com/exaring/otelpgx
+	cfg.ConnConfig.Tracer = otelpgx.NewTracer(otelpgx.WithIncludeQueryParameters())
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

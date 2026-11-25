@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
@@ -46,7 +48,16 @@ func (a *App) Run() error {
 	defer stop()
 
 	errCh := make(chan error, 2)
-	httpSrv := NewHTTPServer(a.HTTPAddr, a.Ops.Mux)
+	// otelhttp：为入站 HTTP 请求创建 server span 并提取 traceparent；探针 / 指标 / pprof 不追踪
+	//   https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
+	traced := otelhttp.NewHandler(a.Ops.Mux, "http",
+		otelhttp.WithFilter(func(r *http.Request) bool {
+			p := r.URL.Path
+			return p != "/healthz" && p != "/readyz" && p != "/metrics" && !strings.HasPrefix(p, "/debug/")
+		}),
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string { return r.Method + " " + r.Pattern }),
+	)
+	httpSrv := NewHTTPServer(a.HTTPAddr, traced)
 	go func() {
 		slog.Info("http listening", "addr", a.HTTPAddr)
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

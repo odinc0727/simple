@@ -9,6 +9,10 @@ import (
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // RabbitMQ 拓扑约定（所有服务共用）：
@@ -185,7 +189,26 @@ func (b *Broker) consumeOnce(ctx context.Context, queue string, keys []string, p
 			for d := range deliveries {
 				// 处理使用独立超时，不直接继承 ctx：停机时允许在途消息处理完成
 				hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+				// 从消息头提取上游 traceparent，开启 consumer span（链路跨越 MQ 继续）
+				hctx = otel.GetTextMapPropagator().Extract(hctx, AMQPCarrier(d.Headers))
+				eventType := d.Type
+				if eventType == "" {
+					eventType = d.RoutingKey
+				}
+				hctx, span := Tracer().Start(hctx, "process "+eventType, trace.WithSpanKind(trace.SpanKindConsumer),
+					trace.WithAttributes(
+						attribute.String("messaging.system", "rabbitmq"),
+						attribute.String("messaging.operation.type", "process"),
+						attribute.String("messaging.destination.name", queue),
+						attribute.String("messaging.message.id", d.MessageId),
+						attribute.Int("messaging.rabbitmq.redelivered", boolToInt(d.Redelivered)),
+					))
 				err := h(hctx, d)
+				if err != nil {
+					span.RecordError(err)
+					span.SetStatus(codes.Error, err.Error())
+				}
+				span.End()
 				cancel()
 				if err != nil {
 					slog.Warn("handler failed, nack for redelivery", "queue", queue, "message_id", d.MessageId, "err", err)
@@ -206,4 +229,11 @@ func (b *Broker) consumeOnce(ctx context.Context, queue string, keys []string, p
 		wg.Wait()
 		return fmt.Errorf("channel closed: %v", e)
 	}
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }

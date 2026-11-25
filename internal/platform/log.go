@@ -22,7 +22,7 @@ func NewLogger(service string) *slog.Logger {
 		level = slog.LevelInfo
 	}
 	h := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level, AddSource: level == slog.LevelDebug})
-	l := slog.New(h).With("service", service)
+	l := slog.New(traceHandler{h}).With("service", service) // traceHandler：附加 trace_id/span_id（见 trace.go）
 	slog.SetDefault(l)
 	return l
 }

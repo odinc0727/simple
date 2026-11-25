@@ -48,7 +48,7 @@ func (c *orderEventConsumer) Handle(ctx context.Context, d amqp.Delivery) error 
 	}
 	if d.MessageId == "" {
 		// 没有 message_id 的消息无法做幂等：记录错误并 ack 丢弃，避免毒消息反复重投
-		slog.Error("message without message_id dropped", "routing_key", d.RoutingKey)
+		slog.ErrorContext(ctx, "message without message_id dropped", "routing_key", d.RoutingKey)
 		consumed.WithLabelValues(eventType, "failed").Inc()
 		return nil
 	}
@@ -93,8 +93,8 @@ func (c *orderEventConsumer) Handle(ctx context.Context, d amqp.Delivery) error 
 	} else if !d.Timestamp.IsZero() {
 		consumeLag.WithLabelValues(eventType).Observe(time.Since(d.Timestamp).Seconds())
 	}
-	slog.Info("event processed", "event_type", eventType, "event_id", d.MessageId, "order_id", ev.OrderID,
-		"result", result, "traceparent", d.Headers["traceparent"])
+	slog.InfoContext(ctx, "event processed", "event_type", eventType, "event_id", d.MessageId, "order_id", ev.OrderID,
+		"result", result)
 	return nil
 }
 
