@@ -15,8 +15,10 @@
 | `mesh/` | PeerAuthentication（STRICT mTLS）、DestinationRule（连接池 + 异常检测）、VirtualService（超时 + 重试） | https://istio.io/latest/docs/reference/config/networking/ |
 | `gateway/` | APISIX 3.21 standalone（YAML 配置，无 etcd）：limit-req / limit-count / limit-conn / api-breaker / prometheus / request-id / **opentelemetry**；压测专用路由 `graphql-loadtest`（key-auth 消费者 `loadtest`，按消费者计数） | https://apisix.apache.org/docs/apisix/deployment-modes/#standalone |
 | `observability/` | 命名空间 `observability`（不注入 sidecar）：OTel Collector DaemonSet（OTLP + 采集 `/var/log/pods`）、Tempo、Loki、Grafana（预置数据源与“simple 总览”看板，复用 compose 配置） | https://opentelemetry.io/docs/collector/ |
+| `kafka/` | 命名空间 `kafka`（不注入 sidecar）：Strimzi 管理的 Kafka 4.3.2（KRaft，单个 broker+controller 节点池，5Gi PVC）、Kafka Exporter（消费组 lag）、KafkaTopic `simple.order-events`（6 分区）；`strimzi-values.yaml` 为 Operator 的 Helm 值 | https://strimzi.io/docs/operators/latest/deploying |
+| `components/kafka-analytics/` | Kustomize Component：analytics Deployment（Kafka 消费者，进网格）+ 给 order 加 `KAFKA_BROKERS` 打开 Kafka relay | https://kubectl.docs.kubernetes.io/guides/config_management/components/ |
 | `loadtest/` | 集群内 k6 Job（不注入 sidecar），经 APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
-| `overlays/kind/` | 汇总 base / mesh / gateway / observability，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
+| `overlays/kind/` | 汇总 base / mesh / gateway / observability / kafka + kafka-analytics 组件，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
 | `demos/` | 故障演练清单：`pricing-faulty.yaml`（异常检测）、`pricing-slow.yaml`（超时）、`promotion-dead.yaml`（TCP consecutiveGatewayErrors）、`recommendation-tight-pool.yaml`（连接池溢出） | |
 
 为什么是这些选择：
@@ -28,7 +30,10 @@
   因此 APISIX → bff/web 走 mTLS 并受 DestinationRule/VirtualService 约束。
 - **OTel**：base 中 `OTEL_SDK_DISABLED=true`（可单独部署 base 而无需 Collector）；overlays/kind 打开并指向
   `otel-collector.observability`（Go/Python/Node 走 OTLP/gRPC :4317，C/C++ 走 OTLP/HTTP :4318/v1/traces）。
-- **Kafka（M8）只在 compose 中部署**：k8s 的 order 未设置 `KAFKA_BROKERS`，Kafka 旁路关闭，行为与 M7 相同（见 docs/kafka.md）。
+- **Kafka（M8）用 Strimzi 部署**：Operator 由 Helm 安装（chart 自带 CRD，必须先于 Kustomize 中的 Kafka CR），Kafka 放在独立命名空间
+  `kafka` 且不进网格（Strimzi 自身用 TLS 做内部通信；simple 中的客户端经 sidecar 出站，目标无 sidecar 时 Istio 自动用明文）。
+  base 不依赖 Kafka：analytics 与 order 的 `KAFKA_BROKERS` 放在 Component `components/kafka-analytics`，只有 overlays/kind 引入。
+  Strimzi 1.3.1 最高支持 Kafka 4.3.2（compose 为 4.4.0），见 docs/VERSIONS.md。
 
 ## 2. 启动 / 清理
 
@@ -155,9 +160,9 @@ kustomize build deploy/k8s/mesh | kubectl apply -f -      # 恢复
 GRAPHQL_URL=http://localhost:18080/graphql \
 TEMPO_URL=http://admin:admin@localhost:13000/api/datasources/proxy/uid/tempo \
 LOKI_URL=http://admin:admin@localhost:13000/api/datasources/proxy/uid/loki \
-EXPECT=apisix,bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter \
+EXPECT=apisix,bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter,analytics \
 scripts/verify-tracing.sh
-#   实测：TRACING OK，10 个服务（含 apisix `POST /graphql`、C++ 与 C 服务）在同一 trace；
+#   实测：TRACING OK，11 个服务（含 apisix `POST /graphql`、C++ 与 C 服务、经 Kafka 的 analytics `process order.created`）在同一 trace；
 #   链路 apisix → bff → order → publish order.created → inventory/notification process order.created
 ```
 
@@ -165,14 +170,36 @@ APISIX 3.21 的坑（均已实测）：`opentelemetry` 不在默认插件列表�
 Collector 地址必须写在 `apisix.yaml` 的 `plugin_metadata`（写在 `plugin_attr` 报 "plugin_metadata is required"）；
 `apisix.yaml` 中**注释里的** `${{VAR}}` 也会被环境变量替换，变量不存在时 APISIX 启动失败。
 
-## 9. 压测（集群内 k6）与线程转储
+## 9. Kafka 旁路与 analytics（Strimzi）
+
+```bash
+kubectl -n kafka get kafka,kafkanodepool,kafkatopic,pods,pvc
+#   实测：simple-kafka READY True；dual-role-0 / entity-operator / kafka-exporter / strimzi-cluster-operator 均 Running；
+#         KafkaTopic simple.order-events 6 分区 READY True；PVC data-0-simple-kafka-dual-role-0 5Gi Bound（standard）
+P="kubectl -n simple exec postgres-0 -c postgres -- psql -U postgres -d simple -At -c"
+$P "select (select count(*) from order_svc.outbox), (select count(*) from order_svc.outbox where kafka_published_at is null), (select count(*) from analytics_svc.inbox)"
+#   实测：首次打开 relay 时存量 1211 条 outbox 在 30 秒内全部写入 Kafka（1211|0|1211）；
+#         再跑 smoke-graphql + verify-tracing 后 1215|0|1215（outbox 总数 = 已写 Kafka = analytics 去重入库）
+$P "select count(*) from (select o.aggregate_id from analytics_svc.inbox i join order_svc.outbox o on o.id=i.event_id group by 1 having count(distinct i.kafka_partition)>1) x"
+#   实测：0（同一订单的事件只落一个分区）
+kubectl -n kafka exec simple-kafka-dual-role-0 -- /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group analytics
+#   实测：6 个分区 LAG 全为 0，LOG-END-OFFSET 之和 1215
+```
+
+Prometheus（实测有数据）：`sum(kafka_consumergroup_lag{consumergroup="analytics"})`（Kafka Exporter，=0）、
+`sum(analytics_events_total)`（=1213，与当时 inbox 一致）、`kafka_server_brokertopicmetrics_*`（Strimzi Metrics Reporter :9404）。
+Kafka broker 与 Kafka Exporter 通过 Pod 注解被 `kubernetes-pods` 任务抓取，analytics 经 Istio 合并指标抓取。
+
+注意：order 先于 Kafka 就绪时，relay 第一次发送会报 `produce 500 records: context deadline exceeded`，
+随后自动重试成功（outbox 第二个游标 `kafka_published_at` 保证不丢，见 docs/kafka.md）。
+
+## 10. 压测（集群内 k6）与线程转储
 
 见 [docs/runbooks/load-testing.md](../../docs/runbooks/load-testing.md)（实测 200 rps × 60s，12001 请求 0 失败，p95 13.71ms）
 与 [docs/runbooks/thread-dumps.md](../../docs/runbooks/thread-dumps.md)（`kubectl debug` 临时容器 + gdb / py-spy）。
 
-## 10. 未验证 / 限制
+## 11. 未验证 / 限制
 
-- Kafka / analytics 未部署到 K8S（compose 已验证，见 docs/kafka.md）。
 - 观测组件存储为 emptyDir，Pod 重建即丢数据；生产应使用对象存储（Tempo/Loki）与持久卷。
 - APISIX 压测消费者密钥 `loadtest-dev-only-key` 明文提交，仅限开发环境。
 - PostgreSQL / RabbitMQ 为单实例 StatefulSet，仅供演示；生产建议使用 CloudNativePG、RabbitMQ Cluster Operator。

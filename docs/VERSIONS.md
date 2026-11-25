@@ -24,6 +24,8 @@
 | RabbitMQ | **4.4.1**（镜像 `rabbitmq:4.4.1-management`） | https://github.com/rabbitmq/rabbitmq-server/releases ；https://www.rabbitmq.com/docs |
 | Apache bRPC | **1.18.0** | https://github.com/apache/brpc/releases ；https://brpc.apache.org/docs/ |
 | Apache Kafka（M8，KRaft） | **4.4.0**（镜像 `apache/kafka:4.4.0`，2026-10-22） | https://kafka.apache.org/downloads ；https://hub.docker.com/r/apache/kafka/tags ；https://kafka.apache.org/documentation/#kraft |
+| Strimzi（K8S 中的 Kafka Operator） | **1.3.1**（2026-11-04；Helm OCI chart `oci://quay.io/strimzi-helm/strimzi-kafka-operator`，API `kafka.strimzi.io/v1`） | https://github.com/strimzi/strimzi-kafka-operator/releases ；https://strimzi.io/docs/operators/latest/deploying |
+| Apache Kafka（K8S，Strimzi 管理） | **4.3.2**（镜像 `quay.io/strimzi/kafka:1.3.1-kafka-4.3.2`）——Strimzi 1.3.1 支持的最高版本，低于 compose 的 4.4.0，属于已记录的例外 | https://strimzi.io/downloads/ （各 Strimzi 版本支持的 Kafka 版本表） |
 | opentelemetry-cpp（C++ 服务，静态库，仅 OTLP/HTTP） | **v1.30.0**（2026-10-22） | https://github.com/open-telemetry/opentelemetry-cpp/releases ；https://opentelemetry.io/docs/languages/cpp/ |
 | Docker Engine（box 上验证所用） | 29.10.1 | https://github.com/moby/moby/releases |
 | Docker Compose | v5.8.0 | https://github.com/docker/compose/releases |
