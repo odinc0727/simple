@@ -14,6 +14,18 @@ apisix:
   # 真实客户端 IP（kind NodePort 场景下为节点 SNAT 地址；生产在 L4 LB 后启用 PROXY protocol）
   enable_ipv6: false
 
+# 显式列出启用的插件（列出即覆盖默认列表）。opentelemetry 不在 3.21 默认列表中，需要显式启用
+#   默认列表：https://github.com/apache/apisix/blob/release/3.21/apisix/cli/config.lua
+plugins:
+  - request-id
+  - opentelemetry
+  - key-auth
+  - limit-req
+  - limit-count
+  - limit-conn
+  - api-breaker
+  - prometheus
+
 nginx_config:
   error_log_level: warn
 
