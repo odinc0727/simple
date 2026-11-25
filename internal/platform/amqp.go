@@ -19,8 +19,13 @@ import (
 //
 //	交换机 simple.events      topic，业务事件，routing key = 事件类型（如 order.created）
 //	交换机 simple.events.dlx  topic，死信交换机
-//	队列   <consumer>.<name>   quorum 队列，x-delivery-limit=5，超过次数后死信到 DLX
-//	队列   <queue>.dlq          死信队列，人工排查 / 重放
+//	队列   <consumer>.<name>   quorum 队列，x-delivery-limit=5，失败（reject）超过次数后死信到 DLX
+//	队列   <queue>.dlq          死信队列，人工排查 / 重放（scripts/dlq.sh）
+//
+// 死信路由：每个消费队列设置 x-dead-letter-routing-key=<queue>，其 DLQ 只以 <queue> 绑定 DLX。
+// 早期版本让 DLQ 以业务 routing key（order.created …）绑定 DLX —— 实测一条毒消息在 inventory 失败后，
+// 会同时进入 inventory 和 notification 两个 DLQ（DLX 是 topic，按原 routing key 扇出），排查与重放都会出错。
+// 原始 routing key 仍保存在消息头 x-death[0].routing-keys 中。
 //
 // 文档：
 //
@@ -121,6 +126,9 @@ func DeclareConsumerQueue(ch *amqp.Channel, queue string, keys []string) error {
 		"x-queue-type":           "quorum",
 		"x-delivery-limit":       int32(5),
 		"x-dead-letter-exchange": DLXExchange,
+		// 只路由到自己的 DLQ（见文件头注释）。注意：修改已存在队列的参数会 PRECONDITION_FAILED，
+		// 升级时需先排空并删除旧队列（docs/runbooks/outbox-dlq.md）
+		"x-dead-letter-routing-key": queue,
 	}
 	if _, err := ch.QueueDeclare(queue, true, false, false, false, args); err != nil {
 		return fmt.Errorf("declare queue %s: %w", queue, err)
@@ -133,15 +141,24 @@ func DeclareConsumerQueue(ch *amqp.Channel, queue string, keys []string) error {
 		if err := ch.QueueBind(queue, k, EventsExchange, false, nil); err != nil {
 			return err
 		}
-		if err := ch.QueueBind(dlq, k, DLXExchange, false, nil); err != nil {
-			return err
-		}
+	}
+	if err := ch.QueueBind(dlq, queue, DLXExchange, false, nil); err != nil {
+		return err
 	}
 	return nil
 }
 
-// Handler 处理一条消息。返回 nil → ack；返回错误 → nack(requeue=true)，
-// 由 quorum 队列的 x-delivery-limit 控制最多重投 5 次，之后进入死信队列。
+// Handler 处理一条消息。返回 nil → ack；返回错误 → basic.reject(requeue=true)，
+// 由 quorum 队列的 x-delivery-limit 控制最多失败 5 次，之后进入死信队列。
+//
+// 注意（RabbitMQ 4.3+ 行为变化，已在本仓库实测踩坑）：
+//
+//	只有 basic.reject / 连接断开 / AMQP 1.0 modified(delivery-failed=true) 会增加 delivery-count，
+//	basic.nack(requeue=true) 不再计数 → 毒消息会被无限热循环重投（实测 2 分钟 6 万次），永远到不了 DLQ。
+//	因此失败一律用 Reject(requeue=true)。重投间隔由策略 consumer-queues-delayed-retry
+//	（definitions.json，delayed-retry-type=failed，1s 起线性退避、上限 10s）控制，避免热循环。
+//	https://www.rabbitmq.com/docs/quorum-queues#when-is-delivery-count-incremented
+//	https://www.rabbitmq.com/docs/quorum-queues#delayed-retry
 type Handler func(ctx context.Context, d amqp.Delivery) error
 
 // Consume 持续消费队列直到 ctx 取消；连接 / channel 断开时自动以退避方式重建。
@@ -211,8 +228,10 @@ func (b *Broker) consumeOnce(ctx context.Context, queue string, keys []string, p
 				span.End()
 				cancel()
 				if err != nil {
-					slog.Warn("handler failed, nack for redelivery", "queue", queue, "message_id", d.MessageId, "err", err)
-					_ = d.Nack(false, true)
+					// x-delivery-count：此前失败次数（首次投递时不存在）
+					slog.Warn("handler failed, reject for redelivery", "queue", queue, "message_id", d.MessageId,
+						"delivery_count", d.Headers["x-delivery-count"], "err", err)
+					_ = d.Reject(true)
 					continue
 				}
 				_ = d.Ack(false)

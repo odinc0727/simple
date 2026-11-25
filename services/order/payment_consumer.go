@@ -22,7 +22,7 @@ import (
 //	                    （inventory 消费 order.cancelled 释放预占 = 补偿）
 //
 // 幂等：order_svc.inbox（event_id 主键）与业务更新在同一事务；apply_payment 对非 created 状态直接返回。
-// 金额不符：apply_payment 抛错 → nack 重投 → 超过 x-delivery-limit 后进入死信队列等待人工对账。
+// 金额不符：apply_payment 抛错 → reject 重投（退避）→ 超过 x-delivery-limit 后进入死信队列等待人工对账。
 type paymentConsumer struct {
 	db *pgxpool.Pool
 }

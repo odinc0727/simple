@@ -84,6 +84,18 @@
         "alternate-exchange": "simple.events.unrouted"
       },
       "priority": 0
+    },
+    {
+      "vhost": "/",
+      "name": "consumer-queues-delayed-retry",
+      "pattern": "^[a-z-]+\\.[a-z-]+-events$",
+      "apply-to": "quorum_queues",
+      "definition": {
+        "delayed-retry-type": "failed",
+        "delayed-retry-min": 1000,
+        "delayed-retry-max": 10000
+      },
+      "priority": 0
     }
   ]
 }
