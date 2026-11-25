@@ -1,0 +1,65 @@
+# =============================================================================
+# 演示：Istio 异常检测（outlier detection / 被动熔断）
+# -----------------------------------------------------------------------------
+# 部署一个“坏的 pricing 实例”：标签 app=pricing，因此会被 pricing Service 选中、与两个正常
+# 实例一起接流量；但它对所有 gRPC 请求都返回 HTTP 503（grpc-status 14 UNAVAILABLE）。
+# 预期：order 的 sidecar 在该实例上连续 5 次 5xx（DestinationRule consecutive5xxErrors: 5）后
+#       将其逐出负载均衡池 30s（baseEjectionTime），之后下单不再命中它；
+#       逐出前命中它的请求由 VirtualService retries（retryOn: unavailable…）在其它实例上重试，
+#       仍失败时 order 应用内降级为原价（pricing_degraded=true）。
+# 用法：见 deploy/k8s/README.md「演示 2」。
+# 文档：
+#   https://istio.io/latest/docs/reference/config/networking/destination-rule/#OutlierDetection
+#   https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier
+#   https://nginx.org/en/docs/http/ngx_http_v2_module.html
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pricing-faulty
+  namespace: simple
+data:
+  default.conf: |
+    # 8001：与真 pricing 相同的 gRPC 端口（h2c，Envoy 以 HTTP/2 prior knowledge 访问）
+    server {
+      listen 8001;
+      http2 on;
+      location / {
+        add_header grpc-status 14 always;
+        add_header grpc-message "faulty pricing instance (demo)" always;
+        return 503;
+      }
+    }
+    # 8090：独立的 HTTP/1.1 健康端口，保证 Pod Ready 进入 Endpoints
+    server {
+      listen 8090;
+      location = /health { return 200 "ok\n"; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pricing-faulty
+  namespace: simple
+  labels: { app: pricing, version: faulty }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: pricing, version: faulty } }
+  template:
+    metadata:
+      labels: { app: pricing, version: faulty }
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.31.10-alpine
+          ports:
+            - { name: grpc, containerPort: 8001 }
+            - { name: health, containerPort: 8090 }
+          readinessProbe:
+            httpGet: { path: /health, port: 8090 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: conf
+          configMap: { name: pricing-faulty }
