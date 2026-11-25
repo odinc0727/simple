@@ -8,7 +8,7 @@
 #     pprof goroutine dump（debug=2 为完整栈，等价于 Java jstack）
 #     https://pkg.go.dev/runtime/pprof#Profile ；https://go.dev/doc/diagnostics
 #   C++ bRPC（pricing、promotion、risk、recommendation）：
-#     1) bRPC 内置 /threads（pthread 栈）与 /bthreads（bthread 状态）
+#     1) bRPC 内置 /threads（pthread 栈）与 /bthreads/all（所有存活 bthread 的状态）
 #        https://github.com/apache/brpc/blob/master/docs/cn/threads.md
 #     2) eu-stack -p 1：elfutils 抓取所有线程原生栈（需要容器 cap_add: SYS_PTRACE）
 #        https://sourceware.org/elfutils/
@@ -35,8 +35,8 @@ case "$svc" in
     {
       echo "===== eu-stack -p 1 ====="
       "${C[@]}" exec -T "$svc" eu-stack -p 1 2>&1 || echo "(eu-stack failed: is cap_add SYS_PTRACE set?)"
-      echo; echo "===== bRPC /bthreads ====="
-      "${C[@]}" exec -T "$svc" curl -fsS "http://localhost:$port/bthreads" 2>&1 || true
+      echo; echo "===== bRPC /bthreads/all（所有存活 bthread；/bthreads 本身只显示用法） ====="
+      "${C[@]}" exec -T "$svc" curl -fsS "http://localhost:$port/bthreads/all" 2>&1 || true
     } > "$f"
     echo "thread dump: $f ($(grep -c '^TID ' "$f" || true) threads)"
     ;;
