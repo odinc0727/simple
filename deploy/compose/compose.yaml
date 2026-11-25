@@ -73,6 +73,96 @@ services:
       timeout: 10s
       retries: 30
 
+  # ---------------------------------------------------------------------------
+  # C++ bRPC 服务。镜像依赖 simple/brpc-base，首次请先构建：
+  #   docker build -t simple/brpc-base:1.18.0 docker/brpc-base
+  # 内置运维页面（同业务端口）：/health /status /vars /brpc_metrics /threads /flags
+  # ---------------------------------------------------------------------------
+  promotion:
+    build:
+      context: ../..
+      dockerfile: services/Dockerfile.brpc
+      args: { SERVICE: promotion }
+    image: simple/promotion:dev
+    command: ["--port=8002"]
+    ports: ["127.0.0.1:8002:8002"]
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8002/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  pricing:
+    build:
+      context: ../..
+      dockerfile: services/Dockerfile.brpc
+      args: { SERVICE: pricing }
+    image: simple/pricing:dev
+    command: ["--port=8001", "--promotion_addr=promotion:8002", "--promotion_timeout_ms=100"]
+    ports: ["127.0.0.1:8001:8001"]
+    depends_on:
+      promotion: { condition: service_healthy }
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8001/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 20
+
+  # ---------------------------------------------------------------------------
+  # Go 服务：:8080 HTTP（业务 + /healthz /readyz /metrics /debug/pprof），:9090 gRPC
+  # ---------------------------------------------------------------------------
+  inventory:
+    build:
+      context: ../..
+      dockerfile: services/Dockerfile.go
+      args: { SERVICE: inventory }
+    image: simple/inventory:dev
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://inventory_svc:inventory_svc@postgres:5432/simple?application_name=inventory&pool_max_conns=30
+      AMQP_URL: amqp://simple:simple@rabbitmq:5672/
+      EXPIRY_INTERVAL: 30s
+    ports: ["127.0.0.1:8082:8080", "127.0.0.1:9092:9090"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  order:
+    build:
+      context: ../..
+      dockerfile: services/Dockerfile.go
+      args: { SERVICE: order }
+    image: simple/order:dev
+    environment:
+      <<: *go-env
+      DATABASE_URL: postgres://order_svc:order_svc@postgres:5432/simple?application_name=order&pool_max_conns=40
+      AMQP_URL: amqp://simple:simple@rabbitmq:5672/
+      INVENTORY_ADDR: dns:///inventory:9090
+      PRICING_ADDR: dns:///pricing:8001
+      PRICING_TIMEOUT: 300ms
+      INVENTORY_TIMEOUT: 800ms
+      RELAY_INTERVAL: 200ms
+    ports: ["127.0.0.1:8081:8080", "127.0.0.1:9091:9090"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+      inventory: { condition: service_healthy }
+      pricing: { condition: service_healthy }
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
 volumes:
   pgdata: {}
   rabbitdata: {}
