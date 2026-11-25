@@ -1,0 +1,19 @@
+# 集群内可观测性栈；配置文件与 compose 共用（Tempo / Loki / 看板），Collector 与 Grafana 数据源为集群版本
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - observability.yaml
+configMapGenerator:
+  - name: otel-collector-config
+    files: [collector.yaml]
+  - name: tempo-config
+    files: [tempo.yaml=../../compose/tempo/tempo.yaml]
+  - name: loki-config
+    files: [loki.yaml=../../compose/loki/loki.yaml]
+  - name: grafana-datasources
+    files: [datasources.yaml=grafana-datasources.yaml]
+  - name: grafana-dashboard-provider
+    files: [simple.yml=../../compose/grafana/provisioning/dashboards/simple.yml]
+  - name: grafana-dashboards
+    files: [overview.json=../../compose/grafana/dashboards/overview.json]

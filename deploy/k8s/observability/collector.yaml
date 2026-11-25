@@ -1,0 +1,94 @@
+# =============================================================================
+# OpenTelemetry Collector（contrib 0.166.0）—— 集群内配置
+#   traces：应用 OTLP（gRPC :4317 / HTTP :4318）→ Tempo
+#   logs：  file_log 读取节点上的 /var/log/pods（CRI 格式）→ container 算子解析并从路径得到
+#           k8s.namespace.name / k8s.pod.name / k8s.container.name → 以容器名作 service.name →
+#           解析业务 JSON 日志中的 trace_id / span_id → Loki 原生 OTLP
+#   部署为 DaemonSet（每节点一个，既是日志采集 agent 也是 OTLP 网关；kind 单节点）
+# 文档：
+#   container 算子：https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/pkg/stanza/docs/operators/container.md
+#   Kubernetes 日志采集：https://opentelemetry.io/docs/platforms/kubernetes/collector/components/#filelog-receiver
+# =============================================================================
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+  file_log/pods:
+    # 只采集业务命名空间与网关；排除 Istio sidecar / init 容器（Envoy 访问日志量大，且已有指标）
+    include:
+      - /var/log/pods/simple_*/*/*.log
+      - /var/log/pods/gateway_*/*/*.log
+    exclude:
+      - /var/log/pods/*/istio-proxy/*.log
+      - /var/log/pods/*/istio-init/*.log
+      - /var/log/pods/*/istio-validation/*.log
+    start_at: end
+    include_file_path: true
+    operators:
+      - type: container
+        id: container
+        add_metadata_from_filepath: true
+      - type: copy
+        id: service
+        if: 'resource["k8s.container.name"] != nil'
+        from: resource["k8s.container.name"]
+        to: resource["service.name"]
+      - type: json_parser
+        id: app
+        if: 'body matches "^\\s*\\{"'
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+      - type: trace_parser
+        if: 'attributes.trace_id != nil'
+        trace_id: { parse_from: attributes.trace_id }
+        span_id: { parse_from: attributes.span_id }
+        on_error: send_quiet
+      - type: severity_parser
+        if: 'attributes.level != nil'
+        parse_from: attributes.level
+        on_error: send_quiet
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 400
+    spike_limit_mib: 100
+  batch:
+    timeout: 2s
+    send_batch_size: 2048
+  resource/namespace:
+    attributes:
+      - { key: service.namespace, value: simple, action: upsert }
+
+exporters:
+  otlp_grpc/tempo:
+    endpoint: tempo:4317
+    tls: { insecure: true }
+    sending_queue: { enabled: true, queue_size: 5000 }
+    retry_on_failure: { enabled: true }
+  otlp_http/loki:
+    endpoint: http://loki:3100/otlp
+    sending_queue: { enabled: true, queue_size: 5000 }
+    retry_on_failure: { enabled: true }
+
+extensions:
+  health_check: { endpoint: 0.0.0.0:13133 }
+
+service:
+  extensions: [health_check]
+  telemetry:
+    metrics:
+      readers:
+        - pull: { exporter: { prometheus: { host: 0.0.0.0, port: 8888 } } }
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/namespace, batch]
+      exporters: [otlp_grpc/tempo]
+    logs:
+      receivers: [otlp, file_log/pods]
+      processors: [memory_limiter, resource/namespace, batch]
+      exporters: [otlp_http/loki]
