@@ -28,7 +28,8 @@ import (
 //     https://www.rabbitmq.com/docs/confirms#publisher-confirms
 //  3. 持久化：DeliveryMode=Persistent + quorum 队列
 //  4. 失败退避：attempt_count+1，available_at = now() + min(2^attempt, 300) 秒；超过 10 次标记 dead
-//  5. 不可路由兜底：simple.events 配置 alternate-exchange，没有队列绑定的事件进入 simple.events.unrouted
+//  5. 不可路由兜底：RabbitMQ 策略为 simple.events 设置 alternate-exchange，没有队列绑定的事件进入
+//     simple.events.unrouted 队列（策略在 deploy/compose/rabbitmq/definitions.json 中定义）
 //     https://www.rabbitmq.com/docs/ae
 // =============================================================================
 
@@ -51,10 +52,7 @@ var (
 	})
 )
 
-const (
-	unroutedExchange = "simple.events.unrouted"
-	maxAttempts      = 10
-)
+const maxAttempts = 10
 
 type outboxRelay struct {
 	db       *pgxpool.Pool
@@ -106,16 +104,6 @@ func (r *outboxRelay) channel() (*amqp.Channel, error) {
 	}
 	ch, err := r.broker.Channel()
 	if err != nil {
-		return nil, err
-	}
-	// 备用交换机：先声明 unrouted 交换机与队列，再声明带 alternate-exchange 参数的业务交换机
-	if err := ch.ExchangeDeclare(unroutedExchange, "fanout", true, false, false, false, nil); err != nil {
-		return nil, err
-	}
-	if _, err := ch.QueueDeclare(unroutedExchange, true, false, false, false, amqp.Table{"x-queue-type": "quorum"}); err != nil {
-		return nil, err
-	}
-	if err := ch.QueueBind(unroutedExchange, "", unroutedExchange, false, nil); err != nil {
 		return nil, err
 	}
 	if err := platform.DeclareExchanges(ch); err != nil {
@@ -258,7 +246,7 @@ func (r *outboxRelay) RunBacklogGauge(ctx context.Context) {
 }
 
 func (r *outboxRelay) refreshGauges(ctx context.Context) {
-	rows, err := r.db.Query(ctx, `SELECT status, messages, oldest_age_seconds FROM ops.v_outbox_status`)
+	rows, err := r.db.Query(ctx, `SELECT status, messages, oldest_age_seconds FROM ops.v_outbox_status WHERE source = 'order_svc'`)
 	if err != nil {
 		return
 	}
