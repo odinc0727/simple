@@ -294,16 +294,24 @@ async def main() -> None:
         # 先让 /readyz 返回 503 一小段时间，再停止消费
         loop.call_later(2, stop.set)
 
-    pool = AsyncConnectionPool(DATABASE_URL, min_size=2, max_size=10, open=False,
-                               kwargs={"options": "-c statement_timeout=5000"})
-    # 启动阶段等待数据库就绪（compose / K8S 中依赖可能晚于本服务）
+    # 启动阶段等待数据库就绪（compose / K8S 中依赖可能晚于本服务）。
+    # 注意：psycopg_pool 的池 open() 失败后即处于关闭状态、不能再次 open（PoolClosed），
+    #   因此每次重试都新建一个池，失败的池显式 close。全部失败则退出，交给编排器重启。
+    #   https://www.psycopg.org/psycopg3/docs/api/pool.html#psycopg_pool.AsyncConnectionPool.open
+    pool: AsyncConnectionPool | None = None
     for attempt in range(1, 31):
+        candidate = AsyncConnectionPool(DATABASE_URL, min_size=2, max_size=10, open=False,
+                                        kwargs={"options": "-c statement_timeout=5000"})
         try:
-            await pool.open(wait=True, timeout=5)
+            await candidate.open(wait=True, timeout=5)
+            pool = candidate
             break
         except Exception as exc:  # noqa: BLE001
             log.warning("postgres not ready", extra={"fields": {"attempt": attempt, "err": repr(exc)}})
+            await candidate.close()
             await asyncio.sleep(min(2 ** attempt * 0.2, 5))
+    if pool is None:
+        raise SystemExit("postgres not reachable after 30 attempts")
     state = State(pool=pool)
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, on_signal)
