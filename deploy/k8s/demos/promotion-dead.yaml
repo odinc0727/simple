@@ -1,0 +1,58 @@
+# =============================================================================
+# 演示：TCP 服务（promotion，bRPC baidu_std）的异常检测 consecutiveGatewayErrors
+# -----------------------------------------------------------------------------
+# promotion 的 Service 端口是纯 TCP（tcp-brpc），Envoy 只能看到连接层错误：对 TCP 代理而言，
+# “gateway error” 就是连接上游失败（connect failure / refused / timeout）。
+# 这里部署一个带 app=promotion 标签、但 8002 端口没有任何进程监听的 Pod：
+#   - 不注入 sidecar：否则对端 sidecar 会先接受连接，调用方看不到连接失败
+#   - 就绪探针走独立端口 8090（nginx），保证它进入 Endpoints
+# 调用方（pricing 的 sidecar）连到它时被拒绝（connection refused）→ 连续 5 次后逐出 30s
+# （DestinationRule promotion: consecutiveGatewayErrors: 5）。网格 STRICT mTLS 下，Istio 自动 mTLS
+# 识别出该端点没有 sidecar，改用明文，因此能直接观察到 refused。
+# 注意（实测）：pricing 用 bRPC 单连接（connection_type=single）长连 promotion，TCP 负载均衡只在建连时发生，
+#   已建立到健康实例的连接不受影响，也不会触发检测；只有新建连接（重启、断线重连、短连接客户端）才会命中坏实例。
+#   因此演示用 pricing 容器里的 curl 走 sidecar 反复新建连接（bRPC 同端口支持 HTTP：/health）。
+# 文档：
+#   https://istio.io/latest/docs/reference/config/networking/destination-rule/#OutlierDetection （consecutiveGatewayErrors）
+#   https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/outlier#consecutive-gateway-failure
+#   https://istio.io/latest/docs/tasks/security/authentication/authn-policy/#auto-mutual-tls
+# =============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: promotion-dead
+  namespace: simple
+data:
+  default.conf: |
+    server {
+      listen 8090;
+      location = /health { return 200 "ok\n"; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promotion-dead
+  namespace: simple
+  labels: { app: promotion, version: dead }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: promotion, version: dead } }
+  template:
+    metadata:
+      labels: { app: promotion, version: dead }
+      annotations: { sidecar.istio.io/inject: "false" }
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:1.31.10-alpine
+          ports:
+            - { name: health, containerPort: 8090 }
+          readinessProbe:
+            httpGet: { path: /health, port: 8090 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d }
+      volumes:
+        - name: conf
+          configMap: { name: promotion-dead }
