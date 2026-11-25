@@ -127,7 +127,17 @@ analytics_events_total{event_type="order.paid",result="duplicate"} 9
 analytics_events_total{event_type="order.cancelled",result="duplicate"} 4
 ```
 
-### 5. 链路追踪（Tempo）
+### 5. 归档等待两边投递
+
+```sql
+BEGIN;
+UPDATE order_svc.outbox SET kafka_published_at = NULL WHERE id IN (SELECT id FROM order_svc.outbox ORDER BY id LIMIT 5);
+CALL ops.archive_published_outbox_v2(interval '0 seconds', true, 0);   -- 14003（共 14008 条已投递 RabbitMQ）
+SELECT count(*) FROM order_svc.outbox;                                  -- 5：未写入 Kafka 的行留在 outbox
+ROLLBACK;
+```
+
+### 6. 链路追踪（Tempo）
 
 `scripts/verify-tracing.sh` 现要求 10 个服务（含 analytics）都有 span：TRACING OK。同一 trace 中：
 
