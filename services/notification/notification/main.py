@@ -4,7 +4,8 @@ notification —— 订单通知服务（Python 3.15 + asyncio）
 
 职责
 ----
-消费 RabbitMQ 中的 ``order.created`` 事件，“发送”下单成功通知（演示中只落库 + 打日志），
+消费 RabbitMQ 中的 ``order.created`` / ``order.paid`` / ``order.cancelled`` 事件，
+“发送”对应通知（演示中只落库 + 打日志），
 并通过 ``notification_svc.inbox`` 实现幂等：同一 event_id 只处理一次。
 
 与 Go 服务共用同一套 RabbitMQ 拓扑约定（见 internal/platform/amqp.go）：
@@ -60,7 +61,9 @@ PREFETCH = int(os.getenv("PREFETCH", "32"))
 SHUTDOWN_TIMEOUT = float(os.getenv("SHUTDOWN_TIMEOUT_SECONDS", "15"))
 
 QUEUE = "notification.order-events"
-BINDINGS = ("order.created",)
+BINDINGS = ("order.created", "order.paid", "order.cancelled")
+# 事件类型 → 通知模板
+TEMPLATES = {"order.created": "order_created", "order.paid": "order_paid", "order.cancelled": "order_cancelled"}
 EVENTS_EXCHANGE = "simple.events"
 DLX_EXCHANGE = "simple.events.dlx"
 
@@ -128,12 +131,13 @@ async def handle(state: State, msg: AbstractIncomingMessage) -> str:
         if cur.rowcount == 0:
             return "duplicate"
         match event_type:  # 结构化模式匹配（PEP 634）
-            case "order.created":
+            case "order.created" | "order.paid" | "order.cancelled":
                 await conn.execute(
                     """INSERT INTO notification_svc.notifications (order_id, customer_id, channel, template, payload)
-                       VALUES (%s, %s, 'email', 'order_created', %s)
+                       VALUES (%s, %s, 'email', %s, %s)
                        ON CONFLICT (order_id, template) DO NOTHING""",
-                    (body["order_id"], body["customer_id"], json.dumps({"total_cents": body.get("total_cents")})),
+                    (body["order_id"], body["customer_id"], TEMPLATES[event_type],
+                     json.dumps({"total_cents": body.get("total_cents")})),
                 )
             case _:
                 pass
