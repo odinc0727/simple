@@ -92,6 +92,7 @@ func writeStatusErr(w http.ResponseWriter, err error) {
 		codes.InvalidArgument:    http.StatusBadRequest,
 		codes.NotFound:           http.StatusNotFound,
 		codes.FailedPrecondition: http.StatusConflict,
+		codes.PermissionDenied:   http.StatusForbidden,
 		codes.ResourceExhausted:  http.StatusTooManyRequests,
 		codes.Unavailable:        http.StatusServiceUnavailable,
 		codes.DeadlineExceeded:   http.StatusGatewayTimeout,

@@ -20,16 +20,17 @@ import (
 	inventoryv1 "simple/gen/go/simple/inventory/v1"
 	orderv1 "simple/gen/go/simple/order/v1"
 	pricingv1 "simple/gen/go/simple/pricing/v1"
+	riskv1 "simple/gen/go/simple/risk/v1"
 )
 
 var (
 	ordersPlaced = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "order_place_total",
-		Help: "下单结果计数（created / duplicate / insufficient_stock / quota_exceeded / error）",
+		Help: "下单结果计数（created / duplicate / insufficient_stock / quota_exceeded / risk_rejected / error）",
 	}, []string{"result"})
 	degradations = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "order_degraded_total",
-		Help: "降级次数（pricing_unavailable：计价服务不可用改用原价；promotion：促销降级）",
+		Help: "降级次数（pricing_unavailable：计价服务不可用改用原价；promotion：促销降级；risk_unavailable：风控不可用放行）",
 	}, []string{"reason"})
 	compensations = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "order_compensation_total",
@@ -42,7 +43,9 @@ type orderService struct {
 	db               *pgxpool.Pool
 	inventory        inventoryv1.InventoryServiceClient
 	pricing          pricingv1.PricingServiceClient
+	risk             riskv1.RiskServiceClient
 	pricingTimeout   time.Duration
+	riskTimeout      time.Duration
 	inventoryTimeout time.Duration
 }
 
@@ -96,6 +99,11 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 
 	// ---- 2. 计价（C++ bRPC），失败降级为原价 ----
 	subtotal, discount, degraded := s.quote(ctx, customerID.String(), items)
+
+	// ---- 2b. 风控 ----
+	if err := s.assessRisk(ctx, customerID.String(), subtotal-discount, req); err != nil {
+		return nil, err
+	}
 
 	// ---- 3. 预占库存 ----
 	orderID, err := uuid.NewV7() // RFC 9562 UUIDv7，与数据库 uuidv7() 同一格式
@@ -153,6 +161,30 @@ func (s *orderService) quote(ctx context.Context, customerID string, items []pla
 		degradations.WithLabelValues("promotion").Inc()
 	}
 	return resp.GetSubtotalCents(), resp.GetDiscountCents(), resp.GetPromotionDegraded()
+}
+
+// assessRisk 调用 C++ risk 服务。fail-open：风控超时/不可用时放行，避免成为下单链路单点。
+func (s *orderService) assessRisk(ctx context.Context, customerID string, total int64, req *orderv1.PlaceOrderRequest) error {
+	var qty int32
+	for _, it := range req.GetItems() {
+		qty += it.GetQuantity()
+	}
+	rctx, cancel := context.WithTimeout(ctx, s.riskTimeout)
+	defer cancel()
+	resp, err := s.risk.Assess(rctx, &riskv1.AssessRequest{
+		CustomerId: customerID, TotalCents: total, TotalQuantity: qty,
+		ShipToLon: req.GetShipToLon(), ShipToLat: req.GetShipToLat(),
+	})
+	if err != nil {
+		degradations.WithLabelValues("risk_unavailable").Inc()
+		slog.WarnContext(ctx, "risk unavailable, fail-open", "err", err)
+		return nil
+	}
+	if resp.GetDecision() == riskv1.Decision_DECISION_REJECT {
+		ordersPlaced.WithLabelValues("risk_rejected").Inc()
+		return status.Errorf(codes.PermissionDenied, "rejected by risk control: %v", resp.GetReasons())
+	}
+	return nil
 }
 
 func (s *orderService) reserve(ctx context.Context, orderID string, req *orderv1.PlaceOrderRequest) error {

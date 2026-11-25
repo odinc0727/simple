@@ -4,11 +4,13 @@
 //   - 下单（gRPC simple.order.v1.OrderService/PlaceOrder 与 HTTP POST /v1/orders 两种入口，逻辑相同）
 //     1. 读商品原价（catalog.products）
 //     2. 调 pricing（C++ bRPC，经 gRPC 协议）计价；失败 → 降级为原价（pricing_degraded=true）
+//     2b. 调 risk（C++ bRPC）风控；REJECT → PERMISSION_DENIED / HTTP 403；风控不可用 → fail-open 放行并打点
 //     3. 调 inventory（Go gRPC）按最近仓库预占库存；库存不足 → FAILED_PRECONDITION / HTTP 409
 //     4. 调存储函数 order_svc.place_order 在一个事务内写 订单 + 明细 + outbox(order.created)
 //     5. 第 4 步失败 → 补偿：调用 inventory.Release 释放预占（预占自带 TTL 作为最终兜底）
 //   - Outbox relay：把 order_svc.outbox 中的事件可靠投递到 RabbitMQ（publisher confirms）
 //   - 运维任务：定期归档已投递的 outbox 行（CALL ops.archive_published_outbox）
+//   - 消费 payment.succeeded / payment.failed（来自 C 语言 payment-adapter），推进订单 paid / cancelled
 //
 // 端口：
 //
@@ -18,7 +20,7 @@
 //
 // 环境变量：DATABASE_URL、AMQP_URL、INVENTORY_ADDR、PRICING_ADDR、PRICING_TIMEOUT、INVENTORY_TIMEOUT、
 //
-//	HTTP_ADDR、GRPC_ADDR、RELAY_INTERVAL、RELAY_BATCH、LOG_LEVEL、SHUTDOWN_TIMEOUT
+//	RISK_ADDR、RISK_TIMEOUT、HTTP_ADDR、GRPC_ADDR、RELAY_INTERVAL、RELAY_BATCH、LOG_LEVEL、SHUTDOWN_TIMEOUT
 package main
 
 import (
@@ -33,6 +35,7 @@ import (
 	inventoryv1 "simple/gen/go/simple/inventory/v1"
 	orderv1 "simple/gen/go/simple/order/v1"
 	pricingv1 "simple/gen/go/simple/pricing/v1"
+	riskv1 "simple/gen/go/simple/risk/v1"
 	"simple/internal/platform"
 )
 
@@ -70,13 +73,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	riskConn, err := grpc.NewClient(platform.Env("RISK_ADDR", "dns:///risk:8003"), dialOpts...)
+	if err != nil {
+		log.Error("bad risk address", "err", err)
+		os.Exit(1)
+	}
+
 	pricingTimeout, _ := time.ParseDuration(platform.Env("PRICING_TIMEOUT", "300ms"))
+	riskTimeout, _ := time.ParseDuration(platform.Env("RISK_TIMEOUT", "150ms"))
 	inventoryTimeout, _ := time.ParseDuration(platform.Env("INVENTORY_TIMEOUT", "800ms"))
 	svc := &orderService{
 		db:               pool,
 		inventory:        inventoryv1.NewInventoryServiceClient(invConn),
 		pricing:          pricingv1.NewPricingServiceClient(priceConn),
+		risk:             riskv1.NewRiskServiceClient(riskConn),
 		pricingTimeout:   pricingTimeout,
+		riskTimeout:      riskTimeout,
 		inventoryTimeout: inventoryTimeout,
 	}
 
@@ -102,8 +114,12 @@ func main() {
 			relay.Run,
 			relay.RunBacklogGauge,
 			func(ctx context.Context) { runArchiveJob(ctx, pool, time.Minute) },
+			func(ctx context.Context) {
+				broker.Consume(ctx, "order.payment-events", []string{"payment.succeeded", "payment.failed"}, 32, 4,
+					(&paymentConsumer{db: pool}).Handle)
+			},
 		},
-		Cleanup: []func(){func() { _ = invConn.Close(); _ = priceConn.Close() }, broker.Close, pool.Close},
+		Cleanup: []func(){func() { _ = invConn.Close(); _ = priceConn.Close(); _ = riskConn.Close() }, broker.Close, pool.Close},
 	}
 	if err := app.Run(); err != nil {
 		slog.Error("exited with error", "err", err)

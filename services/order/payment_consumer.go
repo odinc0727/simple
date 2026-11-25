@@ -1,0 +1,75 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+	amqp "github.com/rabbitmq/amqp091-go"
+)
+
+// paymentConsumer 消费 payment-adapter（C）发出的 payment.succeeded / payment.failed，
+// 推进订单状态（Saga 的一步）：
+//
+//	payment.succeeded → order_svc.apply_payment(..., true)  → 订单 paid，outbox 写 order.paid
+//	payment.failed    → order_svc.apply_payment(..., false) → 订单 cancelled，outbox 写 order.cancelled
+//	                    （inventory 消费 order.cancelled 释放预占 = 补偿）
+//
+// 幂等：order_svc.inbox（event_id 主键）与业务更新在同一事务；apply_payment 对非 created 状态直接返回。
+// 金额不符：apply_payment 抛错 → nack 重投 → 超过 x-delivery-limit 后进入死信队列等待人工对账。
+type paymentConsumer struct {
+	db *pgxpool.Pool
+}
+
+var paymentEvents = promauto.NewCounterVec(prometheus.CounterOpts{
+	Name: "order_payment_events_total",
+	Help: "处理的支付事件（result=paid / cancelled / duplicate / failed / noop）",
+}, []string{"event_type", "result"})
+
+type paymentEvent struct {
+	PaymentID   string `json:"payment_id"`
+	OrderID     string `json:"order_id"`
+	AmountCents int64  `json:"amount_cents"`
+}
+
+func (c *paymentConsumer) Handle(ctx context.Context, d amqp.Delivery) error {
+	eventType := d.Type
+	if eventType == "" {
+		eventType = d.RoutingKey
+	}
+	var ev paymentEvent
+	if err := json.Unmarshal(d.Body, &ev); err != nil || ev.OrderID == "" || d.MessageId == "" {
+		paymentEvents.WithLabelValues(eventType, "failed").Inc()
+		slog.ErrorContext(ctx, "bad payment event dropped", "message_id", d.MessageId, "err", err)
+		return nil // 毒消息直接确认丢弃（已打点与日志）
+	}
+	result := "duplicate"
+	err := pgx.BeginFunc(ctx, c.db, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO order_svc.inbox (event_id, event_type) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+			d.MessageId, eventType)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		headers, _ := json.Marshal(map[string]any{"traceparent": fmt.Sprint(d.Headers["traceparent"])})
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT order_svc.apply_payment($1, $2, $3, $4, $5)`,
+			ev.OrderID, ev.PaymentID, eventType == "payment.succeeded", ev.AmountCents, headers).Scan(&status); err != nil {
+			return err
+		}
+		result = status
+		return nil
+	})
+	if err != nil {
+		paymentEvents.WithLabelValues(eventType, "failed").Inc()
+		return err
+	}
+	paymentEvents.WithLabelValues(eventType, result).Inc()
+	slog.InfoContext(ctx, "payment event processed", "event_type", eventType, "event_id", d.MessageId,
+		"order_id", ev.OrderID, "result", result)
+	return nil
+}
