@@ -4,6 +4,7 @@
 # 端口映射（仅绑定 127.0.0.1）：
 #   18080 → NodePort 30080 → APISIX 网关（入口：/ 前端，/graphql BFF）
 #   19090 → NodePort 30090 → Prometheus
+#   13000 → NodePort 30300 → Grafana（admin/admin，匿名只读）
 # 节点镜像 kindest/node:v1.37.0 来自 kind v0.33.0 发布说明：https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
 # =============================================================================
 kind: Cluster
@@ -19,3 +20,4 @@ nodes:
     extraPortMappings:
       - { containerPort: 30080, hostPort: 18080, listenAddress: "127.0.0.1", protocol: TCP }
       - { containerPort: 30090, hostPort: 19090, listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 30300, hostPort: 13000, listenAddress: "127.0.0.1", protocol: TCP }

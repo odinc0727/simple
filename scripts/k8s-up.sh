@@ -4,6 +4,7 @@
 #   用法：scripts/k8s-up.sh            （需要 docker、kind、kubectl、istioctl、helm、kustomize 在 PATH 中）
 #   清理：kind delete cluster --name simple
 # 镜像来自本地 compose 构建（docker compose -f deploy/compose/compose.yaml build），再 kind load 进节点。
+#   C++ 服务依赖基础镜像：docker/brpc-base → docker/brpc-otel-base（见 README「快速开始」）
 # 版本：kind v0.33.0 / kindest/node:v1.37.0 / Istio 1.32.0 / Helm 4.3.2 / Kustomize 5.8.3 /
 #       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0）/ APISIX 3.21.0
 # =============================================================================
@@ -43,10 +44,13 @@ helm repo update prometheus-community >/dev/null
 helm upgrade --install prometheus prometheus-community/prometheus --kube-context "kind-$CLUSTER" \
   --namespace monitoring --create-namespace --version 30.0.1 -f "$ROOT/deploy/k8s/prometheus/values.yaml" --wait
 
-echo "==> 6/6 部署应用 + Istio 策略 + APISIX（Kustomize）"
+echo "==> 6/6 部署应用 + Istio 策略 + APISIX + 可观测性（Kustomize）"
 kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlays/kind" | "${K[@]}" apply -f -
 "${K[@]}" -n simple wait --for=condition=complete job/migrate --timeout=300s
 "${K[@]}" -n simple rollout status deploy --timeout=300s
 "${K[@]}" -n gateway rollout status deploy/apisix --timeout=180s
+"${K[@]}" -n observability rollout status deploy --timeout=300s
+"${K[@]}" -n observability rollout status ds/otel-collector --timeout=180s
 echo
 echo "完成：前端 http://localhost:18080/   GraphQL http://localhost:18080/graphql   Prometheus http://localhost:19090/"
+echo "      Grafana http://localhost:13000/ （admin/admin）"
