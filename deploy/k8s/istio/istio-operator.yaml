@@ -27,8 +27,7 @@ spec:
           - ".*outlier_detection.*"
           - ".*upstream_rq_retry.*"
           - ".*upstream_rq_timeout.*"
-          - ".*upstream_rq_pending_overflow.*"
-          - ".*upstream_cx_overflow.*"
+          - ".*overflow.*"            # upstream_rq_pending_overflow / upstream_cx_overflow / upstream_cx_pool_overflow …
           - ".*circuit_breakers.*"
   components:
     pilot:
