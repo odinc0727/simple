@@ -18,6 +18,12 @@ scrape_configs:
       - targets: ["inventory:8080"]
         labels: { service: inventory }
 
+  # Python 服务：prometheus_client
+  - job_name: python-services
+    static_configs:
+      - targets: ["notification:8080"]
+        labels: { service: notification }
+
   # C++ bRPC 服务：内置 Prometheus 格式端点 /brpc_metrics
   # https://github.com/apache/brpc/blob/master/docs/cn/bvar.md#导出到prometheus
   - job_name: brpc-services
