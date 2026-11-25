@@ -36,6 +36,9 @@
 | Loki | **3.7.10** | https://github.com/grafana/loki/releases |
 | Tempo | **3.1.1** | https://github.com/grafana/tempo/releases |
 | OpenTelemetry Collector | **0.166.0** | https://github.com/open-telemetry/opentelemetry-collector-releases/releases |
+| nginx（前端静态托管） | **1.31.10**（镜像 `nginx:1.31.10-alpine`） | https://nginx.org/en/CHANGES ；https://hub.docker.com/_/nginx |
+| prometheus-community/prometheus Helm chart | **30.0.1**（app v3.16.0） | https://github.com/prometheus-community/helm-charts |
+| C 依赖（payment-adapter，Debian trixie 包） | libmicrohttpd 1.0.1、librabbitmq 0.15（上游最新 0.18.1）、jansson 2.14、libpq 19、OpenSSL 3 | https://www.gnu.org/software/libmicrohttpd/ ；https://github.com/alanxz/rabbitmq-c/releases ；https://jansson.readthedocs.io/ |
 | k6 | **2.4.0**（镜像 `grafana/k6:2.4.0`） | https://github.com/grafana/k6/releases ；https://grafana.com/docs/k6/latest/ |
 
 ## Go 模块（proxy.golang.org `@latest`）
@@ -48,7 +51,9 @@
 | github.com/jackc/pgx/v5 | v5.13.0 | https://pkg.go.dev/github.com/jackc/pgx/v5 |
 | github.com/rabbitmq/amqp091-go | v1.17.0 | https://pkg.go.dev/github.com/rabbitmq/amqp091-go |
 | github.com/prometheus/client_golang | v1.25.0 | https://pkg.go.dev/github.com/prometheus/client_golang |
-| go.opentelemetry.io/otel | v1.47.0 | https://opentelemetry.io/docs/languages/go/ |
+| go.opentelemetry.io/otel（sdk / otlptracegrpc 同版本） | v1.47.0 | https://opentelemetry.io/docs/languages/go/ |
+| go.opentelemetry.io/contrib/.../otelgrpc、otelhttp | v0.72.0 | https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc |
+| github.com/exaring/otelpgx | v0.13.0 | https://github.com/exaring/otelpgx |
 
 ## 前端 / BFF（npm registry `latest`）
 
@@ -62,6 +67,14 @@
 | graphql-yoga | 6.1.1 | https://the-guild.dev/graphql/yoga-server/docs |
 | @grpc/grpc-js | 1.14.7 | https://grpc.io/docs/languages/node/ |
 | @grpc/proto-loader | 0.8.1 | https://www.npmjs.com/package/@grpc/proto-loader |
+| @graphql-yoga/plugin-prometheus / prom-client | 7.1.1 / 15.1.3 | https://the-guild.dev/graphql/yoga-server/docs/features/monitoring |
+| pg / @types/pg | 8.23.1 / 8.23.1 | https://node-postgres.com/ |
+| @opentelemetry/sdk-node、exporter-trace-otlp-grpc、instrumentation、instrumentation-http/-grpc | 0.301.2 | https://opentelemetry.io/docs/languages/js/ |
+| @opentelemetry/api / resources / semantic-conventions | 1.10.0 / 3.1.1 / 1.45.0 | 同上 |
+| @opentelemetry/instrumentation-pg / -undici；import-in-the-middle | 0.78.0 / 0.35.1；3.7.0 | https://github.com/nodejs/import-in-the-middle |
+| rxjs（Apollo 4 peer） | 7.8.2 | https://rxjs.dev/ |
+| puppeteer-core（前端无头冒烟） | 25.18.1 | https://pptr.dev/ |
+| tsx / @types/node / @types/react / @types/react-dom | 4.23.15 / 26.6.10 / 19.3.3 / 19.3.0 | — |
 
 ## Python（PyPI）
 
@@ -71,6 +84,8 @@
 | psycopg | 3.3.9 | https://www.psycopg.org/psycopg3/docs/ |
 | prometheus-client | 0.26.0 | https://prometheus.github.io/client_python/ |
 | py-spy | 0.4.4 | https://github.com/benfred/py-spy |
+| psycopg-pool | 3.3.3 | https://www.psycopg.org/psycopg3/docs/advanced/pool.html |
+| opentelemetry-api / -sdk / -exporter-otlp-proto-grpc | 1.45.2 | https://opentelemetry.io/docs/languages/python/ |
 
 ## 已知“未使用最新大版本”的偏离（必须说明理由）
 
@@ -79,3 +94,7 @@
 | bRPC 依赖的 protobuf / gflags / leveldb（C++） | Debian trixie 发行版包（protobuf 3.21.x） | protobuf v36.2（https://github.com/protocolbuffers/protobuf/releases） | bRPC 1.18.0 以发行版 protobuf 为基准；新版 protobuf C++ 强依赖 abseil 且 API 有破坏性变更，混用会导致 bRPC 编译失败。待 bRPC 官方支持后升级。 |
 | C++ 编译器（bRPC 服务） | GCC 15.3 | GCC 16.2 | box 实测：GCC 16.2 编译的 bRPC 1.18.0 在并发 HTTP/gRPC 请求下崩溃（`bthread sched_to itself!`、`Over dereferenced VRefId`）；GCC 15.3 同样压力（400 并发请求）稳定。待 bRPC 修复后切回 16。 |
 | bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致（GCC 15 不受影响，补丁保留以便升级） libstdc++ `__int128` 特化重复定义（box 实测报错），见 docker/brpc-base/Dockerfile 注释 |
+| prom-client（BFF） | 15.1.3（npm 标记 deprecated，建议迁移到 @prometheus-io/client） | @prometheus-io/client | `@graphql-yoga/plugin-prometheus` 7.1.1 的 peerDependency 仍是 `prom-client ^15`，换包会导致插件不可用 |
+| librabbitmq（payment-adapter） | 0.15（Debian trixie） | 0.18.1 | 使用发行版包避免自行编译；用到的 API（confirm select、basic.publish、heartbeat）在 0.15 中均已提供 |
+| Istio 安装方式 | istioctl 1.32.0（IstioOperator 文件） | Helm chart | 官方 Helm 仓库索引与 OCI 仓库在核实时（2026-11-25）尚无 1.32.0 chart |
+
