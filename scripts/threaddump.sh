@@ -15,6 +15,8 @@
 #   Python（notification）：py-spy dump --pid 1
 #        https://github.com/benfred/py-spy
 #   C（payment-adapter）：eu-stack -p 1，失败时 gdb -batch -ex "thread apply all bt"
+#   Node.js（bff）：诊断报告 Diagnostic Report —— 进程以 --report-on-signal 启动，发 SIGUSR2 后在 /tmp 生成
+#        report.*.json（JS 栈、原生栈、libuv 句柄、堆统计）。https://nodejs.org/api/report.html
 # =============================================================================
 set -euo pipefail
 svc="${1:?usage: threaddump.sh <service> [out_dir]}"
@@ -47,6 +49,21 @@ case "$svc" in
     "${C[@]}" exec -T "$svc" eu-stack -p 1 > "$f" 2>&1 \
       || "${C[@]}" exec -T "$svc" gdb -p 1 -batch -ex 'thread apply all bt' > "$f" 2>&1
     echo "thread dump: $f ($(grep -c '^TID ' "$f" || true) threads)"
+    ;;
+  bff)
+    f="$out/$svc-report-$ts.json"
+    name=$("${C[@]}" exec -T bff sh -c 'kill -USR2 1; sleep 1; ls -t /tmp/report.*.json | head -1')
+    "${C[@]}" exec -T bff cat "$name" > "$f"
+    python3 - "$f" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+h = r["header"]
+print(f"node diagnostic report: {sys.argv[1]}")
+print(f"  event={h['event']} node={h['nodejsVersion']} pid={h['processId']}")
+print(f"  js stack: {r['javascriptStack']['message']}")
+print(f"  native frames: {len(r['nativeStack'])}  libuv handles: {len(r['libuv'])}  "
+      f"heap used: {r['javascriptHeap']['usedMemory'] // 1048576} MiB")
+PY
     ;;
   notification)
     f="$out/$svc-pyspy-$ts.txt"
