@@ -19,6 +19,17 @@ spec:
     defaultConfig:
       # 应用容器等 sidecar 就绪后再启动，避免启动早期出站请求失败
       holdApplicationUntilProxyStarts: true
+      # Istio 默认只暴露少量 Envoy 统计；把熔断/重试/异常检测相关计数加入白名单，
+      #   经指标合并进入 Prometheus（envoy_cluster_outlier_detection_*、envoy_cluster_upstream_rq_retry* 等）
+      #   https://istio.io/latest/docs/ops/configuration/telemetry/envoy-stats/
+      proxyStatsMatcher:
+        inclusionRegexps:
+          - ".*outlier_detection.*"
+          - ".*upstream_rq_retry.*"
+          - ".*upstream_rq_timeout.*"
+          - ".*upstream_rq_pending_overflow.*"
+          - ".*upstream_cx_overflow.*"
+          - ".*circuit_breakers.*"
   components:
     pilot:
       k8s:
