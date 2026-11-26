@@ -55,6 +55,7 @@
 | etcd | **v3.7.4**（镜像 `quay.io/coreos/etcd:v3.7.4`，distroless，含 `/usr/local/bin/etcdctl`） | https://github.com/etcd-io/etcd/releases |
 | HAProxy | **3.4.8**（镜像 `haproxy:3.4.8-alpine`） | https://www.haproxy.org/ ；https://hub.docker.com/_/haproxy |
 | CloudNativePG（K8S PostgreSQL Operator） | **1.30.2**（清单 `cnpg-1.30.2.yaml`，镜像 `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2`） | https://github.com/cloudnative-pg/cloudnative-pg/releases ；https://cloudnative-pg.io/documentation/1.30/ |
+| cert-manager（K8S；RabbitMQ Cluster Operator 2.20+ 依赖） | **v1.21.3**（清单 `https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml`） | https://github.com/cert-manager/cert-manager/releases ；https://cert-manager.io/docs/installation/kubectl/ |
 | RabbitMQ Cluster Operator（K8S） | **2.23.3**（清单 `https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml`，镜像 `ghcr.io/rabbitmq/cluster-operator:2.23.3`） | https://github.com/rabbitmq/cluster-operator/releases ；https://www.rabbitmq.com/kubernetes/operator/install-operator |
 
 ## Go 模块（proxy.golang.org `@latest`）

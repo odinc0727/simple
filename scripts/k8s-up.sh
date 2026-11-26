@@ -8,7 +8,8 @@
 #   C++ 服务依赖基础镜像：docker/brpc-base → docker/brpc-otel-base（见 README「快速开始」）
 # 版本：kind v0.33.0 / kindest/node:v1.37.0 / Istio 1.32.0 / Helm 4.3.2 / Kustomize 5.8.3 /
 #       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0 / Alertmanager v0.35.1 / kube-state-metrics v2.20.0）/ APISIX 3.21.0 /
-#       Strimzi 1.3.1（Kafka 4.3.2，KRaft）/ CloudNativePG 1.30.2 / RabbitMQ Cluster Operator 2.23.3 / Redis 8.12.0
+#       Strimzi 1.3.1（Kafka 4.3.2，KRaft）/ CloudNativePG 1.30.2 / RabbitMQ Cluster Operator 2.23.3
+#       / cert-manager 1.21.3（Operator 2.20+ 依赖，用来签发 webhook 证书）/ Redis 8.12.0
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -55,12 +56,28 @@ helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator
   --kube-context "kind-$CLUSTER" --namespace kafka --create-namespace \
   -f "$ROOT/deploy/k8s/kafka/strimzi-values.yaml" --wait
 
-echo "==> 7/8 安装 CloudNativePG 与 RabbitMQ Cluster Operator（官方发布清单，自带 CRD）"
+echo "==> 7/8 安装 cert-manager、CloudNativePG 与 RabbitMQ Cluster Operator（官方发布清单，自带 CRD）"
 #   CNPG：https://cloudnative-pg.io/documentation/1.30/installation_upgrade/ （--server-side：CRD 超过 client-side apply 的注解大小限制）
-#   RabbitMQ：https://www.rabbitmq.com/kubernetes/operator/install-operator
+#   RabbitMQ Cluster Operator 2.20+ 依赖 cert-manager 签发 webhook 证书，否则 Pod 会卡在
+#     MountVolume secret "cluster-operator-webhook-server-cert" not found。
+#     官方安装说明：https://www.rabbitmq.com/kubernetes/operator/install-operator
+#     cert-manager 清单：https://cert-manager.io/docs/installation/kubectl/
 "${K[@]}" apply --server-side --force-conflicts \
   -f https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.2/cnpg-1.30.2.yaml >/dev/null
-"${K[@]}" apply -f https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml >/dev/null
+"${K[@]}" apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
+"${K[@]}" -n cert-manager rollout status deploy --timeout=300s
+"${K[@]}" -n cert-manager wait --for=condition=Ready pod --all --timeout=300s
+# webhook 就绪后再装 Operator，否则 Certificate / Issuer 会报 connection refused / x509
+for i in $(seq 1 30); do
+  if "${K[@]}" apply -f https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml; then
+    break
+  fi
+  if [[ "$i" -eq 30 ]]; then
+    echo "RabbitMQ Cluster Operator 清单连续 30 次 apply 失败（多半是 cert-manager webhook 未就绪）" >&2
+    exit 1
+  fi
+  sleep 3
+done
 "${K[@]}" -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s
 "${K[@]}" -n rabbitmq-system rollout status deploy/rabbitmq-cluster-operator --timeout=300s
 
