@@ -17,7 +17,9 @@ ORDER="${ORDER_URL:-http://localhost:8081}"
 ALICE=019abb00-0000-7000-8000-000000000001
 KB=019abb00-0000-7000-8000-000000000101
 MS=019abb00-0000-7000-8000-000000000102
-psql() { "${C[@]}" exec -T postgres psql -U postgres -d simple -tAc "$1"; }
+# shellcheck source=lib/compose-ha.sh
+source "$ROOT/scripts/lib/compose-ha.sh"   # pg_exec / rmq_exec：在当前主库 / 存活的 RabbitMQ 节点上执行
+psql() { pg_exec psql -U postgres -d simple -tAc "$1"; }
 # 从 deploy/compose/.env（scripts/gen-secrets.py 生成）读取一个值；同名环境变量优先
 envval() { local v="${!1:-}"; [[ -n "$v" ]] && { echo "$v"; return; }; sed -n "s/^$1=//p" "$ROOT/deploy/compose/.env" 2>/dev/null; }
 RMQ_USER="$(envval RABBITMQ_USER)"; RMQ_PASS="$(envval RABBITMQ_PASSWORD)"
@@ -50,9 +52,9 @@ echo "   reservations: $(psql "SELECT string_agg(w.code || ':' || r.quantity || 
 
 echo "4) inbox 幂等：重复投递同一事件 → 不应重复生效"
 eid=$(psql "SELECT id FROM order_svc.outbox WHERE aggregate_id = '$oid'")
-"${C[@]}" exec -T rabbitmq rabbitmqadmin -u "$RMQ_USER" -p "$RMQ_PASS" publish exchange=simple.events routing_key=order.created \
+rmq_exec rabbitmqadmin -u "$RMQ_USER" -p "$RMQ_PASS" publish exchange=simple.events routing_key=order.created \
    properties="{\"message_id\":\"$eid\",\"type\":\"order.created\"}" payload="{\"order_id\":\"$oid\"}" >/dev/null 2>&1 \
-   || "${C[@]}" exec -T rabbitmq rabbitmqadmin --username "$RMQ_USER" --password "$RMQ_PASS" publish message --exchange simple.events --routing-key order.created \
+   || rmq_exec rabbitmqadmin --username "$RMQ_USER" --password "$RMQ_PASS" publish message --exchange simple.events --routing-key order.created \
         --payload "{\"order_id\":\"$oid\"}" --properties "{\"message_id\":\"$eid\",\"type\":\"order.created\"}" >/dev/null
 sleep 1
 n=$(psql "SELECT count(*) FROM inventory_svc.inbox WHERE event_id = '$eid'")

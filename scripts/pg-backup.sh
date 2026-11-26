@@ -5,7 +5,7 @@
 #   scripts/pg-backup.sh backup          # pg_dump -Fc 到 backups/simple-<UTC 时间>.dump（保留最近 KEEP=7 份）
 #   scripts/pg-backup.sh restore-check   # 把最新备份恢复到临时库 simple_restore_check，对比关键表行数后删除临时库
 #
-# 在 postgres 容器内执行 pg_dump / pg_restore（版本与服务器一致），经标准输入输出传文件，宿主机无需安装客户端。
+# 在当前 Patroni 主库容器内（scripts/lib/compose-ha.sh 的 pg_exec）执行 pg_dump / pg_restore（版本与服务器一致），经标准输入输出传文件，宿主机无需安装客户端。
 # 以超级用户 postgres 连接（逻辑备份需要读取所有 schema；pg_monitor 等只读角色权限不够）。
 # 官方文档：
 #   pg_dump     https://www.postgresql.org/docs/current/app-pgdump.html
@@ -16,8 +16,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${BACKUP_DIR:-$ROOT/backups}"; KEEP="${KEEP:-7}"
-dc() { docker compose -f "$ROOT/deploy/compose/compose.yaml" --env-file "$ROOT/deploy/compose/.env" "$@"; }
-pg() { dc exec -T postgres "$@"; }        # 容器内默认以 POSTGRES_USER（postgres）本地 socket 连接，免密码
+# shellcheck source=lib/compose-ha.sh
+source "$ROOT/scripts/lib/compose-ha.sh"
+pg() { pg_exec "$@"; }        # 主库容器内以 postgres 经本地 socket 连接（pg_hba local trust），免密码
 
 case "${1:-}" in
   backup)
