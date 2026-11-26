@@ -41,9 +41,12 @@ esac
 step() { printf '\n==> %s  (%s)\n' "$*" "$(date +%T)"; }
 t_all=$SECONDS
 
-loaded="$(psql_ -At -c "SELECT count(*) FROM catalog.products WHERE sku LIKE 'SKU%'" </dev/null)"
+# 生成数据的特征：商品 SKU1000xxxx、客户邮箱 @mail.example.org。任一存在都说明加载过（含中途失败的部分加载），
+# COPY 不是幂等的，只能从全新数据库重来（scripts/ci/compose-smoke.sh --fresh 或 compose down -v）。
+loaded="$(psql_ -At -c "SELECT (SELECT count(*) FROM catalog.products WHERE sku LIKE 'SKU%')
+                             + (SELECT count(*) FROM (SELECT 1 FROM catalog.customers WHERE email LIKE '%@mail.example.org' LIMIT 1) x)" </dev/null)"
 if ((loaded > 0)); then
-  echo "dataset already loaded ($loaded generated products); start from a fresh database to reload" >&2; exit 1
+  echo "dataset already (partially) loaded; start from a fresh database to reload" >&2; exit 1
 fi
 
 step "generate ($scale, end=$end) → $OUT"
@@ -69,10 +72,24 @@ for name, t in sorted(m["tables"].items(), key=lambda kv: -kv[1]["rows"]):
     print(name + " " + ",".join(t["columns"]))' "$OUT/manifest.json")
 load_one() {
   local name=$1 cols=$2 s=$SECONDS
-  { echo "SET session_replication_role = replica; SET synchronous_commit = off;"
-    echo "COPY $name ($cols) FROM STDIN;"
-    cat "$OUT/$name.tsv"
-    printf '\\.\n'; } | psql_
+  if [[ "$name" == analytics_svc.order_events_daily ]]; then
+    # 按天汇总表的主键是 (day, event_type)：加载前环境里可能已有当天的真实事件（例如冒烟测试刚下过单），
+    # 直接 COPY 会主键冲突。先 COPY 进临时表，再按主键累加合并。
+    { echo "SET synchronous_commit = off;"
+      echo "CREATE TEMP TABLE daily_in (LIKE $name INCLUDING DEFAULTS);"
+      echo "COPY daily_in ($cols) FROM STDIN;"
+      cat "$OUT/$name.tsv"
+      printf '\\.\n'
+      echo "INSERT INTO $name ($cols) SELECT $cols FROM daily_in
+              ON CONFLICT (day, event_type) DO UPDATE
+              SET events = $name.events + excluded.events, amount_cents = $name.amount_cents + excluded.amount_cents;"
+    } | psql_
+  else
+    { echo "SET session_replication_role = replica; SET synchronous_commit = off;"
+      echo "COPY $name ($cols) FROM STDIN;"
+      cat "$OUT/$name.tsv"
+      printf '\\.\n'; } | psql_
+  fi
   printf '  %-36s %6ss\n' "$name" $((SECONDS - s))
 }
 pids=()

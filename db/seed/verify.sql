@@ -34,5 +34,8 @@ UNION ALL SELECT 'status ≠ 最后一条历史',     count(*) FROM order_svc.or
 UNION ALL SELECT 'history in default partition', (SELECT count(*) FROM order_svc.order_status_history_default)
 UNION ALL SELECT 'archive in default partition', (SELECT count(*) FROM ops.outbox_archive_default)
 UNION ALL SELECT 'outbox unpublished',        count(*) FROM order_svc.outbox WHERE status <> 'published' OR kafka_published_at IS NULL
-UNION ALL SELECT 'uuidv7 ≠ created_at (orders)', count(*) FROM order_svc.orders
-          WHERE abs(extract(epoch FROM uuid_extract_timestamp(id) - created_at)) > 0.001;
+-- 只查生成的订单（客户邮箱 @mail.example.org）：生成器让 id 的毫秒时间戳与 created_at 完全一致；
+-- 服务实际下的单（冒烟 / 压测）id 由服务生成、created_at 由数据库生成，二者本来就有亚秒级差异，不在此列。
+UNION ALL SELECT 'uuidv7 ≠ created_at (generated orders)', count(*) FROM order_svc.orders o
+          JOIN catalog.customers c ON c.id = o.customer_id AND c.email LIKE '%@mail.example.org'
+          WHERE abs(extract(epoch FROM uuid_extract_timestamp(o.id) - o.created_at)) > 0.001;
