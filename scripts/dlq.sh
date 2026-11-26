@@ -9,7 +9,8 @@
 #                                          （x-first-death-queue），只影响该消费者；保留 message_id / 业务 headers
 #   scripts/dlq.sh purge <dlq>             清空死信队列（不可恢复！先 peek / 备份）
 #
-# 环境变量：RABBITMQ_API（默认 http://localhost:15672/api）、RABBITMQ_USER/PASS（默认 simple/simple）
+# 环境变量：RABBITMQ_API（默认 http://localhost:15672/api）、RABBITMQ_USER / RABBITMQ_PASSWORD
+#   （未设置时读取 deploy/compose/.env，与 smoke.sh 相同；K8S 用 k8s-secrets.sh 写入 Secret 的同一份值）
 #   K8S：kubectl -n simple port-forward svc/rabbitmq 15672:15672 后同样使用。
 #
 # 安全性：replay 先把取出的消息写入 diagnostics/out/dlq-<queue>-<ts>.json 备份，再逐条发布；
@@ -22,8 +23,12 @@
 # =============================================================================
 set -euo pipefail
 API=${RABBITMQ_API:-http://localhost:15672/api}
-AUTH="${RABBITMQ_USER:-simple}:${RABBITMQ_PASS:-simple}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# 环境变量优先，否则取 .env 中的值；仓库不再有默认密码
+envval() { local v="${!1:-}"; [[ -n "$v" ]] && { echo "$v"; return; }; sed -n "s/^$1=//p" "$ROOT/deploy/compose/.env" 2>/dev/null; }
+RMQ_USER="$(envval RABBITMQ_USER)"; RMQ_PASS="$(envval RABBITMQ_PASSWORD)"
+[[ -n "$RMQ_USER" && -n "$RMQ_PASS" ]] || { echo "需要 RABBITMQ_USER / RABBITMQ_PASSWORD（环境变量或 deploy/compose/.env，见 docs/secrets.md）" >&2; exit 2; }
+AUTH="$RMQ_USER:$RMQ_PASS"
 cmd=${1:-list}; q=${2:-}; n=${3:-}
 
 api() { curl -fsS -u "$AUTH" -H 'content-type: application/json' "$@"; }
