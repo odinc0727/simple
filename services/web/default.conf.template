@@ -2,9 +2,21 @@
 # 前端静态站点 + /graphql 反向代理到 BFF
 #   nginx 反向代理：https://nginx.org/en/docs/http/ngx_http_proxy_module.html
 #   SPA 回退：try_files https://nginx.org/en/docs/http/ngx_http_core_module.html#try_files
+#
+# 这是官方镜像的模板文件（/etc/nginx/templates/*.template），启动时 envsubst 生成 conf.d/default.conf：
+#   https://github.com/nginxinc/docker-nginx/blob/master/README.md （"Using environment variables in nginx configuration"）
+#   只替换 NGINX_ENVSUBST_FILTER 匹配的变量（见 Dockerfile），nginx 自身的 $host 等不受影响。
+#   变量 NGINX_LOCAL_RESOLVERS：入口脚本 15-local-resolvers.envsh 从 /etc/resolv.conf 读出的 DNS 服务器
+#     （compose 为 Docker 内置 DNS 127.0.0.11，K8S 为 kube-dns 的 Service IP）。
+#   变量 BFF_UPSTREAM：BFF 地址。nginx resolver 不使用 resolv.conf 的 search 域，K8S 中需写全限定名。
 # =============================================================================
 upstream bff {
-    server bff:4000;
+    # 动态解析（nginx ≥ 1.27.3 开源版支持 server … resolve）：BFF 容器重建换 IP 后无需重启 nginx。
+    #   未加 resolve 时只在启动时解析一次，实测 compose 中 bff 重建后 /graphql 持续 502（connect() 到旧 IP）。
+    #   https://nginx.org/en/docs/http/ngx_http_upstream_module.html#resolve
+    zone bff 64k;
+    resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+    server ${BFF_UPSTREAM} resolve;
     keepalive 32;   # 与上游复用长连接：https://nginx.org/en/docs/http/ngx_http_upstream_module.html#keepalive
 }
 

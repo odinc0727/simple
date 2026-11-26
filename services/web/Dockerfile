@@ -14,7 +14,14 @@ COPY src ./src
 RUN npm run build
 
 FROM nginx:1.31.10-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# 模板 → /etc/nginx/conf.d/default.conf（入口脚本 20-envsubst-on-templates.sh 生成）
+#   NGINX_ENTRYPOINT_LOCAL_RESOLVERS：让 15-local-resolvers.envsh 导出 NGINX_LOCAL_RESOLVERS
+#   NGINX_ENVSUBST_FILTER：只替换这两个前缀的变量，避免误替换其它环境变量
+#   https://github.com/nginxinc/docker-nginx/blob/master/README.md
+COPY default.conf.template /etc/nginx/templates/default.conf.template
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
+    NGINX_ENVSUBST_FILTER="^(NGINX_LOCAL_RESOLVERS|BFF_UPSTREAM)$" \
+    BFF_UPSTREAM=bff:4000
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=2s CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
