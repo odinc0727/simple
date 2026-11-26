@@ -32,10 +32,12 @@ case "$target" in
   compose)
     # shellcheck source=lib/compose-ha.sh
     source scripts/lib/compose-ha.sh
+    hot_customers=20000
     psql_() { pg_exec psql -U postgres -d simple -v ON_ERROR_STOP=1 -q "$@"; } ;;
   k8s)
     NS=${NS:-simple}
     PRIMARY="$(kubectl -n "$NS" get cluster postgres -o jsonpath='{.status.currentPrimary}')"
+    hot_customers=10000   # hot.json 要放进 ConfigMap k6-hot（上限 1 MiB）
     psql_() { kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- psql -U postgres -d simple -v ON_ERROR_STOP=1 -q "$@"; } ;;
   *) echo "--target must be compose or k8s" >&2; exit 2 ;;
 esac
@@ -117,7 +119,7 @@ vac_s=$((SECONDS - t))
 
 step "export loadtest/data/hot.json (k6 hot products / customers)"
 mkdir -p loadtest/data
-psql_ -At < db/seed/export-hot.sql > loadtest/data/hot.json
+psql_ -At -v customers="$hot_customers" < db/seed/export-hot.sql > loadtest/data/hot.json
 python3 tools/seed/hot_keywords.py loadtest/data/hot.json
 
 psql_ -c "SELECT ops.record_job('seed.load', 'succeeded', now() - make_interval(secs => $((SECONDS - t_all))), \

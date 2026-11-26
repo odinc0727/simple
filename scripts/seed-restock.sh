@@ -19,10 +19,12 @@ case "$target" in
   compose)
     # shellcheck source=lib/compose-ha.sh
     source scripts/lib/compose-ha.sh
+    hot_customers=20000
     psql_() { pg_exec psql -U postgres -d simple -v ON_ERROR_STOP=1 -q "$@"; } ;;
   k8s)
     NS=${NS:-simple}
     PRIMARY="$(kubectl -n "$NS" get cluster postgres -o jsonpath='{.status.currentPrimary}')"
+    hot_customers=10000   # hot.json 要放进 ConfigMap k6-hot（上限 1 MiB）
     psql_() { kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- psql -U postgres -d simple -v ON_ERROR_STOP=1 -q "$@"; } ;;
   *) echo "--target must be compose or k8s" >&2; exit 2 ;;
 esac
@@ -30,5 +32,5 @@ psql_ -At -v min="$min" < db/seed/restock-hot.sql >/dev/null
 psql_ -At -c "SELECT 'restocked stock rows: ' || affected FROM ops.jobs WHERE job_name = 'inventory.restock' ORDER BY started_at DESC LIMIT 1" </dev/null
 # export-hot.sql 只收“可售 >= 500”的商品；补货后热卖前 3000 都满足，重新导出让 k6 覆盖完整的热卖分布
 mkdir -p loadtest/data
-psql_ -At < db/seed/export-hot.sql > loadtest/data/hot.json
+psql_ -At -v customers="$hot_customers" < db/seed/export-hot.sql > loadtest/data/hot.json
 python3 tools/seed/hot_keywords.py loadtest/data/hot.json
