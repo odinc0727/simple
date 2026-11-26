@@ -704,6 +704,10 @@ services:
       PAYMENT_SIMULATOR: "true"                 # 仅演示环境
       PAYMENT_ADAPTER_URL: http://payment-adapter:8080
       PAYMENT_HMAC_SECRET: ${PAYMENT_HMAC_SECRET:?run scripts/gen-secrets.py first}
+      # 商品目录读缓存（Redis Cluster）。不 depends_on redis：Redis 不可用时直接查库（services/bff/src/cache.ts）
+      REDIS_ADDRS: redis-0:6379,redis-1:6379,redis-2:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/gen-secrets.py first}
+      CACHE_TTL_SECONDS: "5"
       <<: *otel-env
     ports: ["127.0.0.1:4000:4000"]
     depends_on:

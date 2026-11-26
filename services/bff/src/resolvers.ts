@@ -12,6 +12,13 @@ import { config } from './config.js';
 import { query, withCustomer } from './db.js';
 import { grpc, orderClient, recommendationClient, unary, type OrderMsg, type SimilarMsg } from './grpc.js';
 import { log } from './log.js';
+import { ReadThroughCache, createRedisCluster } from './cache.js';
+
+/** 商品目录读缓存（Redis 故障时直接查库，见 cache.ts）。导出 redis 供 index.ts 关闭连接 */
+export const redis = createRedisCluster(config.redisAddrs, config.redisPassword,
+  (err) => log.warn('redis client error', { err: String(err) }));
+const productCache = new ReadThroughCache(redis, config.cacheTtlSeconds, 2000,
+  (op, err) => log.warn('redis cache unavailable, falling back to database', { op, err: String(err) }));
 
 export interface Ctx {
   customerId: string | null;
@@ -90,11 +97,14 @@ export const resolvers = {
       query<{ id: string; name: string; tier: string }>(
         // 仅用于演示环境切换客户：只列出种子客户，不列 5000 个压测客户
         `SELECT id, name, tier FROM catalog.customers WHERE id <= '019abb00-0000-7000-8000-ffffffffffff' ORDER BY id`),
-    products: async () => (await query<ProductRow>(PRODUCT_SQL.replace('%s', ''))).map(toProduct),
+    products: async () => productCache.get('bff:products:v1', async () =>
+      (await query<ProductRow>(PRODUCT_SQL.replace('%s', ''))).map(toProduct)),
     product: async (_: unknown, { id }: { id: string }) => {
       if (!UUID.test(id)) return null;
-      const rows = await query<ProductRow>(PRODUCT_SQL.replace('%s', 'AND p.id = $1'), [id]);
-      return rows[0] ? toProduct(rows[0]) : null;
+      return productCache.get(`bff:product:v1:${id}`, async () => {
+        const rows = await query<ProductRow>(PRODUCT_SQL.replace('%s', 'AND p.id = $1'), [id]);
+        return rows[0] ? toProduct(rows[0]) : null;
+      });
     },
     order: async (_: unknown, { id }: { id: string }, ctx: Ctx) => loadOrder(ctx, id),
     myOrders: async (_: unknown, { limit }: { limit: number }, ctx: Ctx) => {

@@ -32,6 +32,7 @@
     "graphql": "17.1.0",
     "graphql-yoga": "6.1.1",
     "import-in-the-middle": "3.7.0",
+    "ioredis": "6.1.0",
     "pg": "8.23.1"
   },
   "devDependencies": {

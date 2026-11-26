@@ -18,7 +18,7 @@ import { config } from './config.js';
 import { pool } from './db.js';
 import { closeAll } from './grpc.js';
 import { log } from './log.js';
-import { resolvers, type Ctx } from './resolvers.js';
+import { redis, resolvers, type Ctx } from './resolvers.js';
 import { typeDefs } from './schema.js';
 
 collectDefaultMetrics(); // 事件循环延迟、堆内存、GC 等：https://github.com/siimon/prom-client#default-metrics
@@ -73,6 +73,7 @@ async function shutdown(sig: string): Promise<void> {
   await new Promise<void>((r) => server.close(() => r()));
   server.closeIdleConnections();
   closeAll();
+  redis?.disconnect();
   await pool.end();
   log.info('shutdown complete');
   process.exit(0);

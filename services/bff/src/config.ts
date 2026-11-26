@@ -26,6 +26,11 @@ export const config = {
   paymentAdapterUrl: env('PAYMENT_ADAPTER_URL', 'http://payment-adapter:8080'),
   /** 仅模拟支付时需要；密钥由 scripts/gen-secrets.py 生成，经环境变量注入 */
   paymentHmacSecret: env('PAYMENT_SIMULATOR', 'false') === 'true' ? required('PAYMENT_HMAC_SECRET') : '',
+  /** Redis Cluster 种子节点（逗号分隔）；为空则不启用商品读缓存。见 src/cache.ts */
+  redisAddrs: env('REDIS_ADDRS', ''),
+  redisPassword: env('REDIS_PASSWORD', ''),
+  /** 商品读缓存 TTL（秒）；0 表示关闭 */
+  cacheTtlSeconds: num('CACHE_TTL_SECONDS', 5),
   /** 收到 SIGTERM 后先把 /readyz 置为失败，等待负载均衡摘流量，再关闭监听 */
   shutdownDrainMs: num('SHUTDOWN_DRAIN_MS', 3000),
 } as const;
