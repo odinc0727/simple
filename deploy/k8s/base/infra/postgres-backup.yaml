@@ -46,7 +46,7 @@ spec:
               image: simple/postgres:19-postgis3.7-pgvector0.8.7
               imagePullPolicy: IfNotPresent
               env:
-                - { name: PGHOST, value: postgres }
+                - { name: PGHOST, value: postgres-rw }
                 - { name: PGUSER, value: postgres }
                 - { name: PGDATABASE, value: simple }
                 - name: PGPASSWORD

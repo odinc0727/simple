@@ -20,7 +20,7 @@ spec:
           image: simple/migrate:dev
           imagePullPolicy: IfNotPresent
           env:
-            - { name: PGHOST, value: postgres }
+            - { name: PGHOST, value: postgres-rw }
             - { name: PGUSER, value: postgres }
             - { name: PGDATABASE, value: simple }
             - name: PGPASSWORD

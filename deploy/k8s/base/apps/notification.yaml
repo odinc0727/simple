@@ -30,7 +30,7 @@ spec:
             - name: DB_PASSWORD
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_NOTIFICATION_SVC } }
             - name: DATABASE_URL
-              value: "postgresql://notification_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=notification"
+              value: "postgresql://notification_svc:$(DB_PASSWORD)@postgres-rw:5432/simple?application_name=notification"
             - name: RABBITMQ_USER
               valueFrom: { secretKeyRef: { name: simple-secrets, key: RABBITMQ_USER } }
             - name: RABBITMQ_PASSWORD

@@ -30,8 +30,10 @@ spec:
             #   https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
             - name: DB_PASSWORD
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_RECOMMENDATION_SVC } }
+            # 只读查询（pgvector 相似商品）走 CNPG 的只读副本 Service postgres-ro，减轻主库负载；副本全部不可用时
+            #   连接失败，bff 把 similar 降级为空列表（bff_degraded_total{reason="recommendation_unavailable"}）
             - name: DATABASE_URL
-              value: "postgresql://recommendation_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=recommendation"
+              value: "postgresql://recommendation_svc:$(DB_PASSWORD)@postgres-ro:5432/simple?application_name=recommendation"
           ports:
             - { name: grpc, containerPort: 8004 }
           securityContext:

@@ -270,8 +270,8 @@ groups:
           summary: "{{ $labels.schemaname }}.{{ $labels.relname }} 死元组 {{ $value }}（autovacuum 跟不上？）"
           runbook: docs/runbooks/alerts.md#postgresdeadtupleshigh
       - alert: PostgresReplicationLag
-        # compose：postgres_exporter 连主库，此值为 0；副本延迟看 Patroni 的 patroni_xlog_*。K8S：CNPG 各副本实例上报
-        expr: max(pg_replication_lag_seconds and on() (pg_replication_is_replica == 1)) > 30
+        # CloudNativePG 各副本实例的内置导出器上报 cnpg_pg_replication_lag（秒）
+        expr: max(cnpg_pg_replication_lag) > 30
         for: 2m
         labels: { severity: warning }
         annotations:

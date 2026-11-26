@@ -27,7 +27,7 @@ spec:
         - name: postgres-exporter
           image: prometheuscommunity/postgres-exporter:v0.21.1
           env:
-            - { name: DATA_SOURCE_URI, value: "postgres:5432/simple?sslmode=disable" }
+            - { name: DATA_SOURCE_URI, value: "postgres-rw:5432/simple?sslmode=disable" }
             - { name: DATA_SOURCE_USER, value: postgres_exporter }
             - name: DATA_SOURCE_PASS
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_POSTGRES_EXPORTER } }

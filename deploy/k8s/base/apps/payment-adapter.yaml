@@ -30,7 +30,7 @@ spec:
             - name: DB_PASSWORD
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_PAYMENT_SVC } }
             - name: DATABASE_URL
-              value: "postgresql://payment_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=payment-adapter"
+              value: "postgresql://payment_svc:$(DB_PASSWORD)@postgres-rw:5432/simple?application_name=payment-adapter"
             - name: AMQP_HOST
               value: "rabbitmq"
             - name: AMQP_USER

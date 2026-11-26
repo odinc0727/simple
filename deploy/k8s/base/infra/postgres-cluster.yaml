@@ -1,0 +1,121 @@
+# =============================================================================
+# PostgreSQL 19（PostGIS 3.7 + pgvector 0.8.7）高可用集群 —— CloudNativePG 1.30.2 Operator 管理，3 实例（1 主 2 副本）
+#   文档（1.30）：https://cloudnative-pg.io/documentation/1.30/
+#     Cluster CRD          https://cloudnative-pg.io/documentation/1.30/cloudnative-pg.v1/#postgresql-cnpg-io-v1-Cluster
+#     复制与同步复制        https://cloudnative-pg.io/documentation/1.30/replication/
+#     故障切换              https://cloudnative-pg.io/documentation/1.30/failover/
+#     Service（rw/ro/r）    https://cloudnative-pg.io/documentation/1.30/service_management/
+#     监控（9187 导出器）   https://cloudnative-pg.io/documentation/1.30/monitoring/
+#     调度 / 反亲和         https://cloudnative-pg.io/documentation/1.30/scheduling/
+#     自定义镜像要求        https://cloudnative-pg.io/documentation/1.30/container_images/
+#
+# Operator 自动创建的 Service（应用连接串因此从 postgres 改为 postgres-rw / postgres-ro）：
+#   postgres-rw  → 当前主库（读写；所有服务、迁移 Job、备份、postgres_exporter）
+#   postgres-ro  → 仅副本（只读；recommendation 的相似商品查询）
+#   postgres-r   → 任一实例
+# 主库失联时 Operator 把最新的同步副本提升为主，并把 postgres-rw 的端点切过去（Pod 标签 cnpg.io/instanceRole=primary）。
+#
+# 版本说明（docs/VERSIONS.md 例外条目）：CloudNativePG 1.30.2 是核实时最新稳定版，官方支持矩阵为 PostgreSQL 15–18；
+#   PG 19 的正式支持在 1.31.0-rc1（预发布）中。清单沿用 compose 同一个 PG19 镜像，必须在 kind 上实际跑通初始化、
+#   流复制与故障切换后再把结果写入 docs/runbooks/ha-failover.md；若 1.30.2 无法管理 PG 19，再改用 1.31.0-rc1 或把镜像降到 PG 18。
+#
+# 不注入 Istio sidecar（inheritedMetadata 注解）：实例之间的流复制与 Operator 到实例管理端口（8000）的通信由 CNPG 自己做 TLS，
+#   再叠加 sidecar 会拦截这些端口；网格内客户端到无 sidecar 端点时 Istio 自动用明文（auto mTLS）。
+# =============================================================================
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+spec:
+  instances: 3
+  imageName: simple/postgres:19-postgis3.7-pgvector0.8.7
+  imagePullPolicy: IfNotPresent
+  # 镜像基于官方 postgres 镜像，postgres 用户 UID/GID 为 999（CNPG 默认假设 26）
+  postgresUID: 999
+  postgresGID: 999
+
+  # 同步复制：至少 1 个副本确认 WAL 写入后才向客户端返回提交（method any = 任意一个副本即可，quorum 方式）。
+  #   dataDurability preferred：两个副本都不可用时自动降为异步、主库继续可写（可用性优先，与 compose 的
+  #   Patroni synchronous_mode_strict: false 一致）；告警 PostgresNoSyncStandby 提示此时 RPO > 0。
+  #   为什么用同步：outbox 与订单在同一事务中提交，主库切换时若丢失已确认的事务，就会出现“客户收到 201 但订单和事件都不存在”。
+  postgresql:
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred
+    shared_preload_libraries: [pg_stat_statements]
+    parameters:
+      max_connections: "300"
+      log_min_duration_statement: "200"
+      pg_stat_statements.track: all
+      # 与 compose 的 Patroni 节点对齐的 WAL 保留
+      wal_keep_size: 256MB
+
+  # 主库失联后等待多少秒再切换（0 = 立即）；switchoverDelay 是计划内切换时等待主库干净关闭的时长
+  failoverDelay: 0
+  switchoverDelay: 40
+  # 计划内更新（镜像 / 参数变更）先滚动副本，再把主库切到已更新的副本（unsupervised = 自动）
+  primaryUpdateStrategy: unsupervised
+  primaryUpdateMethod: switchover
+
+  # 迁移以超级用户 postgres 运行（建库、建扩展、建角色），密码来自 Secret postgres-superuser（scripts/k8s-secrets.sh 生成，
+  #   与 compose 的 POSTGRES_PASSWORD 同源）。应用角色由迁移创建（db/migrations），不使用 CNPG 自动生成的 app 用户。
+  enableSuperuserAccess: true
+  superuserSecret: { name: postgres-superuser }
+  bootstrap:
+    initdb:
+      database: simple
+      owner: simple_owner
+      localeCollate: en_US.utf8
+      localeCType: en_US.utf8
+      dataChecksums: true
+
+  storage:
+    size: 5Gi
+  # 3 实例分布在不同的 worker 上（required：宁可 Pending 也不两个实例挤在一个节点）
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+  # Operator 自动为主库与副本各建一个 PDB（主库 minAvailable 1、副本最多同时驱逐 1 个）
+  enablePDB: true
+
+  resources:
+    requests: { cpu: 100m, memory: 384Mi }
+    limits: { memory: 1Gi }
+
+  inheritedMetadata:
+    annotations:
+      sidecar.istio.io/inject: "false"
+      # 每个实例自带的导出器（:9187/metrics，cnpg_* 指标）由 Prometheus 的 kubernetes-pods 任务按注解抓取
+      prometheus.io/scrape: "true"
+      prometheus.io/port: "9187"
+      prometheus.io/path: /metrics
+
+  monitoring:
+    customQueriesConfigMap:
+      - name: postgres-monitoring
+        key: queries.yaml
+---
+# 自定义监控查询：同步副本数与时间线（告警 PostgresNoSyncStandby / PostgresFailoverOccurred，看板“simple 高可用集群”）。
+#   在每个实例上执行；副本上 pg_stat_replication 为空 → 0，所以告警取 max()。
+#   格式：https://cloudnative-pg.io/documentation/1.30/monitoring/#user-defined-metrics
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-monitoring
+  labels:
+    cnpg.io/reload: ""
+data:
+  queries.yaml: |
+    simple_replication:
+      query: |
+        SELECT (SELECT count(*) FROM pg_stat_replication WHERE sync_state IN ('sync', 'quorum')) AS sync_standbys,
+               (SELECT timeline_id FROM pg_control_checkpoint()) AS timeline
+      metrics:
+        - sync_standbys:
+            usage: GAUGE
+            description: "同步（sync / quorum）副本数，只在主库上非 0"
+        - timeline:
+            usage: GAUGE
+            description: "当前时间线，每次提升副本为主库 +1"
