@@ -117,6 +117,12 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 		prices[id] = p
 	}
 	rows.Close()
+	// 必须检查 rows.Err()：连接在读取结果途中断开（例如主库切换时 HAProxy 切断会话）时 rows.Next() 只是返回 false，
+	// 不检查就会把“没读到行”误判为商品不存在而返回 404。2026-11-26 Patroni 切换演练中实测出现过 1 次。
+	//   https://pkg.go.dev/github.com/jackc/pgx/v5#Rows
+	if err := rows.Err(); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "load prices: %v", err)
+	}
 	items := make([]placeItem, 0, len(req.GetItems()))
 	for _, it := range req.GetItems() {
 		p, ok := prices[it.GetProductId()]

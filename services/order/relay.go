@@ -277,6 +277,9 @@ func (r *outboxRelay) refreshGauges(ctx context.Context) {
 			}
 		}
 	}
+	if rows.Err() != nil {
+		return // 读取途中连接断开：保留上次的值，而不是把未读到的状态清零
+	}
 	for _, st := range []string{"pending", "published", "dead"} {
 		if !seen[st] {
 			outboxMessages.WithLabelValues(st).Set(0)
