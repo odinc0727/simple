@@ -88,5 +88,6 @@ inventory.release_expired|succeeded|0|2026-11-25 18:50:34.704225+00
 
 1. `order_compensation_total{result="failed"}` 增长 → inventory 不可用或超时，检查 inventory 与 mesh 熔断；
 2. 存在 `held` 且已过期的预占 → 检查 `ops.jobs` 中 `inventory.release_expired` 是否在运行：
-   `SELECT count(*) FROM inventory_svc.reservations WHERE status='held' AND expires_at < now();`
+   `SELECT count(*) FROM inventory_svc.reservations WHERE status='held' AND quantity > 0 AND expires_at < now();`
+   （`quantity > 0` 恒成立，但带上它才能命中部分索引 `reservations_held_expires_idx`，见 0018 与 docs/db-performance.md）
 3. 订单停在 `created`（未支付）很久 → 支付回调未到达或 `payment.*` 事件在 DLQ：`scripts/dlq.sh peek order.payment-events.dlq`。
