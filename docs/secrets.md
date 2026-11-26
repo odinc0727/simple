@@ -14,7 +14,7 @@ scripts/k8s-up.sh                     # 自动调用 gen-secrets.py + k8s-secret
 
 | 文件 / 对象 | 内容 | 谁读取 |
 |---|---|---|
-| `deploy/compose/.env`（0600，gitignored） | `POSTGRES_PASSWORD`、9 个 `DB_PASSWORD_<ROLE>`、`RABBITMQ_USER/PASSWORD`、`PAYMENT_HMAC_SECRET`、`GRAFANA_ADMIN_PASSWORD`、`LOADTEST_KEY` | Compose 自动读取同目录 `.env` 做 `${VAR}` 插值（[文档](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/#env-file)）；`k8s-secrets.sh` |
+| `deploy/compose/.env`（0600，gitignored） | `POSTGRES_PASSWORD`、10 个 `DB_PASSWORD_<ROLE>`（含监控只读角色 `DB_PASSWORD_POSTGRES_EXPORTER`）、`RABBITMQ_USER/PASSWORD`、`PAYMENT_HMAC_SECRET`、`GRAFANA_ADMIN_PASSWORD`、`LOADTEST_KEY` | Compose 自动读取同目录 `.env` 做 `${VAR}` 插值（[文档](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/#env-file)）；`k8s-secrets.sh` |
 | `deploy/compose/rabbitmq/users.local.json`（gitignored） | RabbitMQ 用户与权限，密码为加盐 SHA-256 哈希（[算法](https://www.rabbitmq.com/docs/passwords#computing-password-hash)） | RabbitMQ 启动时导入 `/etc/rabbitmq/definitions.d/`（与提交到仓库的拓扑定义 `definitions.json` 一起） |
 | Secret `simple/simple-secrets` | `.env` 全部键 | 各应用按键 `secretKeyRef` 引用；DSN 用 `$(DB_PASSWORD)` 依赖变量拼接（[文档](https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/)） |
 | Secret `simple/rabbitmq-users` | `20-users.json` | RabbitMQ StatefulSet |

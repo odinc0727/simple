@@ -6,7 +6,10 @@ Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Gr
 
 - 总体设计与路线图：[docs/PLAN.md](docs/PLAN.md)
 - 版本清单与来源：[docs/VERSIONS.md](docs/VERSIONS.md)
-- 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测）
+- 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测、告警处置与演练、备份恢复）
+- Kubernetes 部署（kind + Istio + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
+- 中间件完善度清单（指标 / 健康检查 / 资源限制 / PDB / 持久化 / 看板 / 告警 / 备份）：[docs/middleware.md](docs/middleware.md)
+- gRPC / bRPC 契约与代码生成：[proto/README.md](proto/README.md)
 - Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
 - 密钥治理（本地生成、K8S Secret、生产 External Secrets / Vault）：[docs/secrets.md](docs/secrets.md)
 - 当前进度：见 PLAN.md §9 里程碑；本 README 只记录**已实现且已验证**的内容
@@ -72,6 +75,10 @@ scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/grap
 | otel-collector / tempo / loki / grafana | — | 4317·4318 / 3200 / 3100 / 3000 | `obs` profile：链路、日志、看板 |
 | postgres | PostgreSQL 19 | 5432 | 超级用户 `postgres`，密码 `POSTGRES_PASSWORD`；各服务角色密码 `DB_PASSWORD_<ROLE>`（均在 `deploy/compose/.env`） |
 | rabbitmq | RabbitMQ 4.4 | 5672、15672（管理界面）、15692（指标） | 用户 `simple`，密码 `RABBITMQ_PASSWORD`（`deploy/compose/.env`） |
+| prometheus | Prometheus 3.16 | 9090 | 告警规则 `deploy/compose/prometheus/alerts.yml`（与 K8S 同源，`scripts/ci/check-alerts.sh` 校验） |
+| alertmanager | Alertmanager 0.35.1 | 9093 | 分组 / 抑制 / 恢复通知 → alert-sink |
+| alert-sink | Python 3.15（标准库） | 9096→8080 | 本地 webhook 接收器：`curl localhost:9096/alerts` 查看收到的告警通知（[tools/alert-sink](tools/alert-sink/alert_sink.py)） |
+| postgres-exporter / kafka-exporter | — | 9187 / 9308（仅容器网络） | PG（最小权限角色 `postgres_exporter`，`pg_monitor`）与 Kafka 消费组 lag 指标 |
 
 ## 常用操作
 
@@ -133,12 +140,13 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 
 | Job | 脚本 | 内容 |
 |---|---|---|
-| lint | `scripts/ci/lint.sh` | gofmt、go vet；ruff（[`ruff.toml`](ruff.toml)）；shellcheck；actionlint；bff / web `tsc --noEmit`；kustomize 渲染全部 K8S 入口 |
-| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`internal/platform`、`services/order`）；`scripts/tests`（gen-secrets）；notification 日志格式；bff 配置（`node --test`） |
+| lint | `scripts/ci/lint.sh`、`scripts/ci/check-alerts.sh` | gofmt、go vet；ruff（[`ruff.toml`](ruff.toml)）；shellcheck；actionlint；bff / web `tsc --noEmit`；kustomize 渲染全部 K8S 入口；Markdown 相对链接 / 锚点（`scripts/check-links.py --offline`）；promtool 规则检查与单元测试、amtool 配置检查、compose / K8S 告警规则同步、runbook 锚点 |
+| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`internal/platform`、`services/order`）；`scripts/tests`（gen-secrets）；`tools/alert-sink`；notification 日志格式；bff 配置（`node --test`） |
 | compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建 bRPC 基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ smoke、GraphQL smoke、db-check、verify-tracing；失败时打印容器状态与日志 |
 
 本地验证：直接运行上述脚本；或用 [act](https://nektosact.com/) 跑 lint / unit
 （`act -j lint --bind -P ubuntu-24.04=catthehacker/ubuntu:act-24.04`，`--bind` 让容器内 `docker run -v $PWD` 的路径与宿主一致）。
+外部链接（需要外网）：`python3 scripts/check-links.py`（检查全部受版本控制文件中的 URL，跳过本地地址与需登录的站点）。
 compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job 容器里无法访问，请直接运行脚本。
 
 ## 当前进度（2026-11-26）
@@ -152,7 +160,8 @@ compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job �
 | M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志；C++（opentelemetry-cpp 1.30.0）与 C（手写 W3C + OTLP/HTTP JSON）服务均有 server span；compose 与 kind 均验证 |
 | M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测（含 consecutiveGatewayErrors）、连接池溢出、重试、超时；集群内 Collector/Tempo/Loki/Grafana |
 | M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者） |
-| M8 Kafka | ✅ compose：Kafka 4.4.0 KRaft + outbox Kafka relay + analytics 消费者，已验证回填 / 故障隔离 / 回放幂等 / 链路（[docs/kafka.md](docs/kafka.md)）；K8S 未部署 Kafka |
+| M8 Kafka | ✅ compose：Kafka 4.4.0 KRaft + outbox Kafka relay + analytics 消费者，已验证回填 / 故障隔离 / 回放幂等 / 链路（[docs/kafka.md](docs/kafka.md)）；K8S：Strimzi 1.3.1 管理的 Kafka 4.3.2 + analytics（[deploy/k8s/README.md §9](deploy/k8s/README.md#9-kafka-旁路与-analyticsstrimzi)） |
+| M9 告警与中间件完善 | ✅ 55 条 K8S / 31 条 compose 告警规则（promtool 单测）、Alertmanager + 本地 webhook 接收器，compose 与 kind 均实测 firing / resolved（[docs/runbooks/alerts.md](docs/runbooks/alerts.md)）；postgres / kafka exporter、资源限制、PDB、中间件看板、PG 每日备份与恢复演练（[docs/middleware.md](docs/middleware.md)） |
 
 ## 目录
 

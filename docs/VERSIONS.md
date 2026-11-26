@@ -41,7 +41,12 @@
 | Tempo | **3.1.1** | https://github.com/grafana/tempo/releases |
 | OpenTelemetry Collector | **0.166.0** | https://github.com/open-telemetry/opentelemetry-collector-releases/releases |
 | nginx（前端静态托管） | **1.31.10**（镜像 `nginx:1.31.10-alpine`） | https://nginx.org/en/CHANGES ；https://hub.docker.com/_/nginx |
-| prometheus-community/prometheus Helm chart | **30.0.1**（app v3.16.0） | https://github.com/prometheus-community/helm-charts |
+| prometheus-community/prometheus Helm chart | **30.0.1**（app v3.16.0；子 chart alertmanager 2.5.2、kube-state-metrics 9.1.0） | https://github.com/prometheus-community/helm-charts |
+| Alertmanager | **v0.35.1**（compose 镜像 `prom/alertmanager:v0.35.1`；K8S 由上面的子 chart 部署同一版本） | https://github.com/prometheus/alertmanager/releases ；https://prometheus.io/docs/alerting/latest/alertmanager/ |
+| kube-state-metrics | **v2.20.0** | https://github.com/kubernetes/kube-state-metrics/releases |
+| postgres_exporter | **v0.21.1**（镜像 `prometheuscommunity/postgres-exporter:v0.21.1`） | https://github.com/prometheus-community/postgres_exporter/releases |
+| kafka_exporter（compose；K8S 用 Strimzi 内置的 Kafka Exporter） | **v1.11.0**（镜像 `danielqsj/kafka-exporter:v1.11.0`） | https://github.com/danielqsj/kafka_exporter/releases |
+| alert-sink 运行镜像 | `python:3.15.2-slim-trixie`（只用标准库） | https://hub.docker.com/_/python |
 | C 依赖（payment-adapter，Debian trixie 包） | libmicrohttpd 1.0.1、librabbitmq 0.15（上游最新 0.18.1）、jansson 2.14、libpq 19、OpenSSL 3 | https://www.gnu.org/software/libmicrohttpd/ ；https://github.com/alanxz/rabbitmq-c/releases ；https://jansson.readthedocs.io/ |
 | k6 | **2.4.0**（镜像 `grafana/k6:2.4.0`） | https://github.com/grafana/k6/releases ；https://grafana.com/docs/k6/latest/ |
 

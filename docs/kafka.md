@@ -7,7 +7,8 @@
   由 `analytics` 服务（Go，franz-go 消费组）按天聚合；Kafka 故障**不影响**下单与主链路。
 - 版本：`apache/kafka:4.4.0`（2026-10 发布，Docker Hub 最新正式 tag），KRaft 模式（Kafka 4.x 已移除 ZooKeeper），
   Go 客户端 `github.com/twmb/franz-go v1.22.3`。
-- 范围：compose 已完整部署并验证；**K8S（kind）暂未部署 Kafka/analytics**（order 的 `KAFKA_BROKERS` 为空即关闭旁路，行为与 M7 相同）。
+- 范围：compose 与 K8S（kind）都已部署并验证。K8S 用 Strimzi 1.3.1 管理 Kafka 4.3.2（KRaft 节点池），
+  部署方式、验证结果与取舍见 [deploy/k8s/README.md §9](../deploy/k8s/README.md#9-kafka-旁路与-analyticsstrimzi)。
 
 ## 架构
 
@@ -175,7 +176,7 @@ curl -s localhost:8081/metrics | grep outbox_kafka_
 
 ## 未做 / 后续
 
-- K8S 部署 Kafka（建议 Strimzi Operator，KRaft 节点池）与 analytics；
-- Kafka broker 指标（JMX → Prometheus）；
+- ~~K8S 部署 Kafka 与 analytics~~：已用 Strimzi 完成（见上）；
+- ~~Kafka broker 指标~~：K8S 已由 Strimzi Metrics Reporter 暴露（:9404，告警组 `kafka-broker`）；compose 的 `apache/kafka` 镜像仍只有 Kafka Exporter 的消费组 / 主题指标；
 - Schema 管理（Avro/Protobuf + Schema Registry）——当前 payload 为 JSON，与 RabbitMQ 相同；
 - 多节点：`replication.factor=3`、`min.insync.replicas=2`，内部主题副本数同步调整。

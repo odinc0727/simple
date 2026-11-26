@@ -231,3 +231,32 @@ Tempo 或 Loki 不可用：链路 / 日志查询失效，但不影响业务。�
 ---
 
 ## 演练记录
+
+`scripts/alerts-drill.sh` 注入三类故障，并在 alert-sink 收到的通知中按 `startsAt ≥ 注入时刻` 匹配 firing、
+按同一指纹（fingerprint + startsAt）匹配 resolved，两者都收到才算通过（任一超时脚本退出非 0）。
+“收到用时”从注入（或恢复）动作完成算起，包含 `for:` 等待、抓取 / 评估间隔（15s）与 Alertmanager `group_wait`（10s）/ `group_interval`（30s）。
+
+| 场景 | 注入方式 | compose（2026-11-26 01:26–01:31 UTC） | K8S kind（2026-11-26 01:11–01:17 UTC） |
+| --- | --- | --- | --- |
+| 服务宕机 | compose：`stop risk`；K8S：`scale deploy/risk --replicas=0` | `ServiceDown{service=risk}` firing 75s 后收到 → 恢复后 resolved 30s 收到 | `KubeDeploymentScaledToZero{deployment=risk}` firing 94s 后收到 → resolved 24s 收到 |
+| 死信 | 向 `simple.events` 发布路由键 `order.created`、内容非法 JSON 的毒消息，约 5 次投递后进 DLQ | `DeadLetterQueueNotEmpty`（inventory / notification 两个 DLQ 各 1 条）firing 30s → 清空 DLQ 后 resolved 31s | 同左，firing 34s → resolved 27s |
+| 消费积压 | 停 analytics，k6 以 20 rps 下单 10s | `KafkaConsumerLagHigh{consumergroup=analytics}`（lag 201）firing 70s → 恢复 analytics 后 resolved 28s | 同左（lag 146），firing 72s → resolved 24s |
+
+原始输出（compose，节选）：
+
+```text
+[+  96s] 收到 ServiceDown firing（等待 75s）
+     firing   ServiceDown {'service': 'risk', 'severity': 'critical'} startsAt=2026-11-26T01:27:30.042Z
+[+ 127s] 收到 ServiceDown resolved（等待 30s）
+     resolved ServiceDown {'service': 'risk', 'severity': 'critical'} startsAt=2026-11-26T01:27:30.042Z endsAt=2026-11-26T01:27:45.042Z
+[+ 157s] 收到 DeadLetterQueueNotEmpty firing（等待 30s）
+     DLQ：inventory.order-events.dlq 1 notification.order-events.dlq 1
+[+ 188s] 收到 DeadLetterQueueNotEmpty resolved（等待 31s）
+[+ 272s] 收到 KafkaConsumerLagHigh firing（等待 70s）
+     summary: 消费组 analytics 在 simple.order-events 上落后 201 条
+[+ 302s] 收到 KafkaConsumerLagHigh resolved（等待 28s）
+ALERTS DRILL OK (compose: down dlq lag)
+```
+
+K8S 中停 analytics 时 `KubeDeploymentScaledToZero{deployment=analytics}` 也同时 firing / resolved，符合预期。
+`KubePersistentVolumeFillingUp` 无法在 kind 上实测（local-path 卷没有 `kubelet_volume_stats_*`），只由 promtool 单元测试覆盖。
