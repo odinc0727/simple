@@ -2,7 +2,7 @@
 # simple —— 本地开发用 Docker Compose
 # =============================================================================
 # 用法（在仓库根目录）：
-#   docker compose -f deploy/compose/compose.yaml up -d --build
+#   scripts/compose-up.sh [--profile obs]      （推荐：先生成本地密钥，再 up -d --build --wait）
 #   docker compose -f deploy/compose/compose.yaml ps
 # 文档：
 #   Compose 文件规范：https://docs.docker.com/reference/compose-file/
@@ -25,6 +25,12 @@
 #   启动也收不到这些服务的 span（C++ / C 的 OTLP/HTTP 每次请求重新解析，不受影响）。2026-11-25 复现。
 #   后启动 obs 的情况由 scripts/compose-up.sh 处理：不带 obs 时设 OTEL_SDK_DISABLED=true，之后带 obs 启动时
 #   该变量变为 false，服务配置变化 → Compose 重建这些服务，并按上面的依赖先起 Collector。
+#
+# 中间件与可观测性组件：mem_limit 与 K8S 清单的 resources.limits.memory 对齐（RabbitMQ 按 cgroup 限制计算内存水位，
+#   Kafka / Prometheus 等避免吃满宿主机内存）；restart: unless-stopped；有 shell 工具的镜像配置 healthcheck，
+#   Tempo / Loki / Collector 为 distroless 镜像（无 shell / wget），健康由 Prometheus 抓取 + TelemetryBackendDown 告警覆盖。
+#   mem_limit：https://docs.docker.com/reference/compose-file/services/#mem_limit
+# 告警：Prometheus → Alertmanager → alert-sink（obs profile），规则 prometheus/alerts.yml，演练 scripts/alerts-drill.sh compose
 # =============================================================================
 name: simple
 
@@ -60,6 +66,8 @@ services:
     logging: *default-logging
     build: ../../docker/postgres
     image: simple/postgres:19-postgis3.7-pgvector0.8.7
+    mem_limit: 2g
+    restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}   # 只在数据卷首次初始化时生效
       POSTGRES_DB: simple
@@ -109,6 +117,8 @@ services:
   rabbitmq:
     logging: *default-logging
     image: rabbitmq:4.4.1-management
+    mem_limit: 1g
+    restart: unless-stopped
     hostname: rabbitmq          # RabbitMQ 节点名依赖 hostname，固定后数据卷可复用
     # 启动时导入 /etc/rabbitmq/definitions.d 目录：definitions.json（交换机 / 策略，提交到仓库）
     #   + users.local.json（用户与权限，scripts/gen-secrets.py 从 .env 渲染，不提交）。见 rabbitmq/rabbitmq.conf
@@ -348,6 +358,7 @@ services:
   kafka:
     logging: *default-logging
     image: apache/kafka:4.4.0
+    mem_limit: 1536m
     hostname: kafka
     restart: unless-stopped
     environment:
@@ -475,6 +486,8 @@ services:
   prometheus:
     logging: *default-logging
     image: prom/prometheus:v3.16.0
+    mem_limit: 1g
+    restart: unless-stopped
     profiles: ["obs"]
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -501,6 +514,8 @@ services:
   alertmanager:
     logging: *default-logging
     image: prom/alertmanager:v0.35.1
+    mem_limit: 128m
+    restart: unless-stopped
     profiles: ["obs"]
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
@@ -519,6 +534,8 @@ services:
   alert-sink:
     logging: *default-logging
     image: python:3.15.2-slim-trixie
+    mem_limit: 128m
+    restart: unless-stopped
     profiles: ["obs"]
     command: ["python", "-u", "/app/alert_sink.py"]
     user: "65534:65534"
@@ -535,6 +552,14 @@ services:
   grafana:
     logging: *default-logging
     image: grafana/grafana:13.3.2
+    healthcheck:
+      # /api/health 同时检查 Grafana 数据库：https://grafana.com/docs/grafana/latest/developers/http_api/other/#returns-health-information-about-grafana
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    mem_limit: 512m
+    restart: unless-stopped
     profiles: ["obs"]
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run scripts/gen-secrets.py first}
@@ -544,6 +569,8 @@ services:
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      # 用户、手工创建的看板、告警状态（SQLite）持久化；provisioning 的看板仍以仓库文件为准
+      - grafanadata:/var/lib/grafana
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus, tempo, loki]
@@ -553,6 +580,12 @@ services:
   kafka-exporter:
     logging: *default-logging
     image: danielqsj/kafka-exporter:v1.11.0
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:9308/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    mem_limit: 128m
     profiles: ["obs"]
     command: ["--kafka.server=kafka:9092", "--topic.filter=simple\\..*", "--group.filter=.*"]
     restart: unless-stopped   # Kafka 未就绪时 exporter 启动即退出，靠重启等待
@@ -562,6 +595,13 @@ services:
   postgres-exporter:
     logging: *default-logging
     image: prometheuscommunity/postgres-exporter:v0.21.1
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:9187/"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    mem_limit: 128m
+    restart: unless-stopped
     profiles: ["obs"]
     # 以最小权限角色 postgres_exporter（pg_monitor，迁移 0015）连接，而不是超级用户
     #   环境变量：https://github.com/prometheus-community/postgres_exporter#environment-variables
@@ -580,6 +620,8 @@ services:
   otel-collector:
     logging: *default-logging
     image: otel/opentelemetry-collector-contrib:0.166.0
+    mem_limit: 512m
+    restart: unless-stopped
     profiles: ["obs"]
     command: ["--config=/etc/otelcol/config.yaml"]
     user: "0"                      # 读取 /var/lib/docker/containers 需要 root（仅本地开发；K8S 中用 DaemonSet + hostPath）
@@ -592,6 +634,8 @@ services:
   tempo:
     logging: *default-logging
     image: grafana/tempo:3.1.1
+    mem_limit: 1g
+    restart: unless-stopped
     profiles: ["obs"]
     command: ["-target=all", "-config.file=/etc/tempo.yaml"]
     user: "0"
@@ -603,6 +647,8 @@ services:
   loki:
     logging: *default-logging
     image: grafana/loki:3.7.10
+    mem_limit: 1g
+    restart: unless-stopped
     profiles: ["obs"]
     command: ["-config.file=/etc/loki/loki.yaml"]
     user: "0"
@@ -619,3 +665,4 @@ volumes:
   lokidata: {}
   promdata: {}
   alertmanagerdata: {}
+  grafanadata: {}
