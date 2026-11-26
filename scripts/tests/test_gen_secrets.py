@@ -58,7 +58,8 @@ class GenSecretsTest(unittest.TestCase):
         self.assertEqual(self.run_main(), 0)
         env = self.mod.read_env(self.env)
         expected = {"POSTGRES_PASSWORD", "RABBITMQ_USER", "RABBITMQ_PASSWORD", "PAYMENT_HMAC_SECRET",
-                    "GRAFANA_ADMIN_PASSWORD", "LOADTEST_KEY"} | {f"DB_PASSWORD_{r.upper()}" for r in self.mod.DB_ROLES}
+                    "GRAFANA_ADMIN_PASSWORD", "LOADTEST_KEY",
+                    "REPLICATION_PASSWORD", "PATRONI_RESTAPI_PASSWORD", "REDIS_PASSWORD", "RABBITMQ_ERLANG_COOKIE"} | {f"DB_PASSWORD_{r.upper()}" for r in self.mod.DB_ROLES}
         self.assertEqual(set(env), expected)
         for k, v in env.items():
             # 值会直接拼进 DSN / AMQP URL，不能含需要 URL 编码的字符

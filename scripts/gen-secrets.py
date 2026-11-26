@@ -30,6 +30,11 @@ RABBITMQ_USER / _PASSWORD      应用连接 RabbitMQ 的账号
 PAYMENT_HMAC_SECRET            支付回调验签密钥（payment-adapter 与 BFF 模拟支付共用）
 GRAFANA_ADMIN_PASSWORD         Grafana admin 密码
 LOADTEST_KEY                   APISIX 压测消费者（key-auth）的密钥，k6 用 x-loadtest-key 头携带
+REPLICATION_PASSWORD           PostgreSQL 流复制角色 replicator（compose 的 Patroni 集群；K8S 由 CloudNativePG 用证书认证）
+PATRONI_RESTAPI_PASSWORD       Patroni REST API 写操作（switchover / restart）的 Basic 认证密码
+REDIS_PASSWORD                 Redis Cluster 的 requirepass / masterauth（客户端、redis_exporter、APISIX 共用）
+RABBITMQ_ERLANG_COOKIE         RabbitMQ 集群节点间（Erlang 分布式）认证 cookie，3 个节点必须相同
+                               https://www.rabbitmq.com/docs/clustering#erlang-cookie
 =============================  ==============================================================
 
 密码只用 ``secrets.token_hex``（[0-9a-f]），可以直接拼进 DSN / AMQP URL 而无需 URL 编码。
@@ -71,6 +76,10 @@ def wanted() -> dict[str, str]:
         "PAYMENT_HMAC_SECRET": secrets.token_hex(32),
         "GRAFANA_ADMIN_PASSWORD": secrets.token_hex(12),
         "LOADTEST_KEY": "lt-" + secrets.token_hex(16),
+        "REPLICATION_PASSWORD": secrets.token_hex(16),
+        "PATRONI_RESTAPI_PASSWORD": secrets.token_hex(16),
+        "REDIS_PASSWORD": secrets.token_hex(16),
+        "RABBITMQ_ERLANG_COOKIE": secrets.token_hex(24).upper(),
     }
     return v
 
