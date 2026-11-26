@@ -39,3 +39,6 @@ dist/
 
 # ---- 数据库备份（scripts/pg-backup.sh 输出，含业务数据，不入库）----
 /backups/
+
+# ---- 数据集（scripts/seed-load.sh 生成；生成器 tools/seed 入库，数据不入库）----
+/loadtest/data/
