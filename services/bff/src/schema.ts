@@ -17,7 +17,7 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     category: String!
     priceCents: Int!
-    "各仓库可用库存之和（ops.v_stock_levels）"
+    "各仓库可用库存之和（ops.v_product_available）"
     available: Int!
     "相似商品：C++ bRPC recommendation 服务（pgvector HNSW）。服务不可用时降级为空列表。"
     similar(limit: Int = 3): [SimilarProduct!]!

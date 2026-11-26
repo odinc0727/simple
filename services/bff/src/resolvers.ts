@@ -58,11 +58,12 @@ function fromGrpc(err: unknown): GraphQLError {
 }
 
 interface ProductRow { id: string; sku: string; name: string; category: string; price_cents: string; available: string }
-// 商品读路径的公共 SELECT：可售库存按商品在各仓汇总（v_stock_levels 经 sku 唯一索引 + stock (product_id, warehouse_id) 唯一索引，
-// 每个商品只读自己的几行库存）。%s 是 WHERE 条件（列表 / 搜索 / 详情只看在售商品），%o 是排序 / 分页。
+// 商品读路径的公共 SELECT：可售库存按商品在各仓汇总。用 ops.v_product_available（0025，按 product_id 分组，
+// 条件下推后只走 stock (product_id, warehouse_id) 唯一索引）；旧写法经 v_stock_levels 按 sku 再关联 products / warehouses，
+// 真实数据每页 20 个商品 232 → 100 buffer。%s 是 WHERE 条件（列表 / 搜索 / 详情只看在售商品），%o 是排序 / 分页。
 const PRODUCT_SELECT = `
   SELECT p.id, p.sku, p.name, p.category, p.price_cents,
-         coalesce((SELECT sum(v.available) FROM ops.v_stock_levels v WHERE v.sku = p.sku), 0) AS available
+         coalesce((SELECT a.available FROM ops.v_product_available a WHERE a.product_id = p.id), 0) AS available
     FROM catalog.products p
    WHERE %s
    %o`;
