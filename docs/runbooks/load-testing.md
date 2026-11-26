@@ -6,9 +6,32 @@ https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival
 | 脚本 | 目标 | 流量 |
 | --- | --- | --- |
 | `order.js` | order REST（:8080） | 下单为主，验证 outbox / 消费链路在压力下的表现 |
-| `graphql.js` | BFF GraphQL（直连 `bff:4000` 或经 APISIX） | 60% 商品列表+相似推荐，30% 我的订单，10% 下单；5000 个压测用户；429 单独计数 |
+| `graphql.js` | BFF GraphQL（直连 `bff:4000` 或经 APISIX） | 25% 类目列表（一半再翻第 2 页）、20% 搜索、15% 商品详情 + 相似推荐、30% 我的订单（1/3 再看订单详情与时间线）、10% 下单；429 单独计数 |
 
-参数：`-e RATE=200 -e DURATION=60s -e BASE_URL=… -e LOADTEST_KEY=…`。
+参数：`-e RATE=200 -e DURATION=60s -e BASE_URL=… -e LOADTEST_KEY=… -e HOT_DATA=…`。
+
+### 按真实数据集的热度抽样
+
+两份脚本都通过 `loadtest/lib/hot.js` 读取 `loadtest/data/hot.json`（k6 `SharedArray`，所有 VU 共享一份内存）：
+商品按历史销量加权（热卖品更常被买 / 被看）、客户按历史订单数加权（封顶 30，避开“每分钟 30 单”的业务配额）、
+收货地址用客户自己的城市坐标、搜索词取商品主体词（整词 + 末两字）。文件不存在时退回 0008 的固定种子（全新环境的冒烟可直接跑）。
+
+```bash
+scripts/seed-load.sh                 # 生成并加载 medium 数据集（约 3 分钟），导出 loadtest/data/hot.json
+scripts/seed-restock.sh              # 多轮 300/s 压测前补货（否则约 5 轮后热卖 SKU 售罄，下单 409），并重新导出 hot.json
+docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=300 -e DURATION=120s k6 run /scripts/order.js
+docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=100 -e DURATION=120s \
+  -e BASE_URL=http://bff:4000 k6 run /scripts/graphql.js
+scripts/reconcile.sh "<压测开始时间>"   # 订单 / outbox / Kafka / 3 个 inbox / 预占 / 库存 / 重复通知逐项对账，最后输出 RECONCILE OK
+```
+
+真实数据集上的实测（300/s × 120s 三轮，0 失败、对账全 0、Kafka lag 0）与慢查询取证见
+[docs/db-performance.md](../db-performance.md#6-回归全部修复后300s--120s)。
+
+K8S（CNPG）：`scripts/seed-load.sh --target k8s`、`scripts/seed-restock.sh --target k8s`（经 `kubectl exec` 到当前主库执行；
+K8S 导出 1 万个客户样本，使 hot.json 小于 ConfigMap 的 1 MiB 上限），然后
+`kubectl -n simple create configmap k6-hot --from-file=hot.json=loadtest/data/hot.json --dry-run=client -o yaml | kubectl apply -f -`，
+k6 Job 把它挂到 `/scripts/data`（`optional: true`，不存在时用固定种子）。**K8S 路径未实测**（kind 集群已删除），只验证了 kustomize 渲染与 ConfigMap 大小（832 KB）。
 
 ## compose（实测）
 

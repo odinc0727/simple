@@ -9,7 +9,7 @@ Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Gr
 - 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测、告警处置与演练、备份恢复）
 - Kubernetes 部署（kind + Istio + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
 - 中间件完善度清单（指标 / 健康检查 / 资源限制 / PDB / 持久化 / 看板 / 告警 / 备份）：[docs/middleware.md](docs/middleware.md)
-- 数据库慢查询 / 索引排查（pg_stat_statements、auto_explain、前后对比）：[docs/db-performance.md](docs/db-performance.md)
+- 数据库慢查询 / 索引排查（真实规模数据集定义、pg_stat_statements、auto_explain、前后对比）：[docs/db-performance.md](docs/db-performance.md)
 - gRPC / bRPC 契约与代码生成：[proto/README.md](proto/README.md)
 - Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
 - 密钥治理（本地生成、K8S Secret、生产 External Secrets / Vault）：[docs/secrets.md](docs/secrets.md)
@@ -50,6 +50,12 @@ scripts/verify-tracing.sh   # 一次下单+支付，断言 10 个服务（含 C/
 
 # 6) 压测（k6 容器）
 docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e RATE=100 -e DURATION=30s /scripts/order.js
+
+# 6b) 真实规模数据集（可选，默认 medium：2 万 SKU / 20 万客户 / 60 万历史订单，固定种子可复现；生成文件不入库）
+#     生成 + COPY 加载 + 一致性校验 + VACUUM ANALYZE + 导出 k6 热度样本，medium 首次约 3 分钟；只能加载到全新数据库
+scripts/seed-load.sh                       # --scale small|medium|large  --end 2026-11-26T11:00:00Z（同一 --end 数据相同）
+scripts/seed-restock.sh                    # 多轮高压测试前补热卖品库存并重新导出 loadtest/data/hot.json
+#     K8S（CNPG）：同样两条命令加 --target k8s，再把 hot.json 建成 ConfigMap k6-hot，见 docs/runbooks/load-testing.md
 
 # 7) Kubernetes（kind + Istio + APISIX + Prometheus），详见 deploy/k8s/README.md
 scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/graphql，Prometheus localhost:19090
@@ -187,7 +193,7 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 | Job | 脚本 | 内容 |
 |---|---|---|
 | lint | `scripts/ci/lint.sh`、`scripts/ci/check-alerts.sh` | gofmt、go vet；ruff（[`ruff.toml`](ruff.toml)）；shellcheck；actionlint；bff / web `tsc --noEmit`；kustomize 渲染全部 K8S 入口；Markdown 相对链接 / 锚点（`scripts/check-links.py --offline`）；promtool 规则检查与单元测试、amtool 配置检查、compose / K8S 告警规则同步、runbook 锚点 |
-| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`internal/platform`、`services/order`）；`scripts/tests`（gen-secrets）；`tools/alert-sink`；notification 日志格式；bff 配置（`node --test`） |
+| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`internal/platform`、`services/order`）；`scripts/tests`（gen-secrets、数据集生成器：类目与 0023 一致 / UUIDv7 / 可复现 / 文件内外键）；`tools/alert-sink`；notification 日志格式；bff 配置与 LIKE 转义（`node --test`） |
 | compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建 bRPC 基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ smoke、GraphQL smoke、db-check、verify-tracing；失败时打印容器状态与日志 |
 
 本地验证：直接运行上述脚本；或用 [act](https://nektosact.com/) 跑 lint / unit
