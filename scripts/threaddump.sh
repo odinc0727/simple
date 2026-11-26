@@ -9,7 +9,7 @@
 #     https://pkg.go.dev/runtime/pprof#Profile ；https://go.dev/doc/diagnostics
 #   C++ bRPC（pricing、promotion、risk、recommendation）：
 #     1) bRPC 内置 /threads（pthread 栈）与 /bthreads/all（所有存活 bthread 的状态）
-#        https://github.com/apache/brpc/blob/master/docs/cn/threads.md
+#        https://github.com/apache/brpc/blob/master/docs/cn/builtin_service.md （内置服务一览，含 /threads、/bthreads）
 #     2) eu-stack -p 1：elfutils 抓取所有线程原生栈（需要容器 cap_add: SYS_PTRACE）
 #        https://sourceware.org/elfutils/
 #   Python（notification）：py-spy dump --pid 1 + python -m asyncio pstree 1（协程任务树，Python 3.14+）

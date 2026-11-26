@@ -2,7 +2,7 @@
 #   Tempo → Loki：tracesToLogsV2，按 trace_id 过滤同服务的日志
 #     https://grafana.com/docs/grafana/latest/datasources/tempo/configure-tempo-data-source/#trace-to-logs
 #   Loki → Tempo：derivedFields 从结构化元数据 trace_id 生成“打开链路”链接
-#     https://grafana.com/docs/grafana/latest/datasources/loki/configure-loki-data-source/#derived-fields
+#     https://grafana.com/docs/grafana/latest/datasources/loki/configure/#derived-fields
 #   Tempo → Prometheus：serviceMap 需要 metrics-generator（本地未启用）
 apiVersion: 1
 datasources:

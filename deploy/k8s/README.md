@@ -24,7 +24,7 @@
 为什么是这些选择：
 - **kube-proxy nftables + Istio nativeNftables**：开发机内核未编译 `xt_statistic` / `xt_owner`（`CONFIG_NETFILTER_XT_MATCH_OWNER is not set`），
   iptables 模式的 kube-proxy 与 istio-init 都会失败；nftables 模式不依赖这些 xtables 扩展。
-  https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-mode-nftables ，https://istio.io/latest/blog/2025/istio-nftables/
+  https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-mode-nftables ，https://istio.io/latest/news/releases/1.27.x/announcing-1.27/ （Native nftables Support in Sidecar Mode）
 - **Istio 用 istioctl 而非 Helm**：核实时官方 Helm 仓库尚无 1.32.0 chart（见 `docs/VERSIONS.md`）。
 - **APISIX 进网格**：`gateway` 命名空间也注入 sidecar（PERMISSIVE 接收外部流量），上游 `pass_host: node`，
   因此 APISIX → bff/web 走 mTLS 并受 DestinationRule/VirtualService 约束。

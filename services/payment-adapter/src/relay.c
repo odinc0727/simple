@@ -9,7 +9,7 @@
  *   - message_id = outbox.id（消费端 inbox 去重键），type = event_type，routing key = event_type
  *   - 头 x-created-at-ms（毫秒）用于端到端延迟；traceparent 透传链路上下文
  *
- * rabbitmq-c 文档：https://alanxz.github.io/rabbitmq-c/docs/0.15.0/
+ * rabbitmq-c 文档：https://github.com/alanxz/rabbitmq-c （API 说明见头文件 include/rabbitmq-c/amqp.h）
  * Publisher confirms：https://www.rabbitmq.com/docs/confirms#publisher-confirms
  * =============================================================================
  */

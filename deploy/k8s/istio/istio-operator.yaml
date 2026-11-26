@@ -47,7 +47,7 @@ spec:
     global:
       # 原生 nftables 规则（Istio 1.27+）：本机内核未编译 xt_owner / xt_statistic（CONFIG_NETFILTER_XT_MATCH_OWNER is not set），
       #   istio-init 的 iptables 规则会失败（"Extension owner is not supported"）；改用 nft 原生 meta skuid 匹配。
-      #   https://istio.io/latest/blog/2025/istio-nftables/
+      #   https://istio.io/latest/news/releases/1.27.x/announcing-1.27/ （Native nftables Support in Sidecar Mode）
       nativeNftables: true
       proxy:
         resources:

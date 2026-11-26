@@ -5,7 +5,7 @@
 //
 // bRPC 服务端在同一端口上同时支持 baidu_std、HTTP/JSON、h2/gRPC 等协议，
 // 因此 Go 的标准 gRPC 客户端可以直接调用：
-//   https://brpc.apache.org/docs/server/serve-http/
+//   https://brpc.apache.org/docs/server/serve-grpc/
 //   https://github.com/apache/brpc/blob/master/docs/cn/http_service.md
 //   https://github.com/apache/brpc/blob/master/docs/en/http_derivatives.md （h2 / gRPC）
 // =============================================================================

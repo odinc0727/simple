@@ -1,6 +1,6 @@
 /**
  * BFF 入口：graphql-yoga 运行在 Node.js 原生 http 服务器上。
- *   https://the-guild.dev/graphql/yoga-server/docs/integrations/integration-with-nodejs
+ *   https://the-guild.dev/graphql/yoga-server/docs （快速开始即为 node:http 集成）
  *
  * 端点：
  *   POST/GET /graphql  GraphQL（GET 时浏览器打开 GraphiQL）
@@ -21,7 +21,7 @@ import { log } from './log.js';
 import { resolvers, type Ctx } from './resolvers.js';
 import { typeDefs } from './schema.js';
 
-collectDefaultMetrics(); // 事件循环延迟、堆内存、GC 等：https://github.com/siimots/prom-client#default-metrics
+collectDefaultMetrics(); // 事件循环延迟、堆内存、GC 等：https://github.com/siimon/prom-client#default-metrics
 
 let shuttingDown = false;
 
