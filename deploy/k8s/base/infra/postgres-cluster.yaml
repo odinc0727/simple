@@ -50,6 +50,9 @@ spec:
       pg_stat_statements.track: all
       # 与 compose 的 Patroni 节点对齐的 WAL 保留
       wal_keep_size: 256MB
+      # 默认 5min：新副本的 pg_basebackup 会等到下一个检查点才开始拷贝。kind 上首次克隆因此会卡住几分钟，
+      #   把间隔收到 30s（可 SIGHUP 重载）。紧急时也可在主库执行 CHECKPOINT。
+      checkpoint_timeout: 30s
 
   # 主库失联后等待多少秒再切换（0 = 立即）；switchoverDelay 是计划内切换时等待主库干净关闭的时长
   failoverDelay: 0

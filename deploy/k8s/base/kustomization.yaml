@@ -32,6 +32,9 @@ configMapGenerator:
     files:
       - redis-start.sh=../../compose/redis/redis-start.sh
   - name: rabbitmq-config
+    # 关闭 hash 后缀：RabbitmqCluster 是 CRD，kustomize 不会改写 override 里硬编码的 configMap.name，
+    #   带后缀会导致 Pod 挂载失败（configmap "rabbitmq-config" not found）。
+    options: { disableNameSuffixHash: true }
     files:
       - rabbitmq.conf=../../compose/rabbitmq/rabbitmq.conf
       - definitions.json=../../compose/rabbitmq/definitions.json
