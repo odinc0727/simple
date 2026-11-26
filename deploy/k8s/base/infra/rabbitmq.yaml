@@ -1,78 +1,80 @@
-# RabbitMQ 4.4 单节点 StatefulSet —— 仅本地演示；配置与 compose 共用 deploy/compose/rabbitmq/*（configMapGenerator 生成）。
-# 生产建议使用 RabbitMQ Cluster Operator：https://www.rabbitmq.com/kubernetes/operator/operator-overview
-apiVersion: apps/v1
-kind: StatefulSet
+# =============================================================================
+# RabbitMQ 4.4.1 三节点集群 —— RabbitMQ Cluster Operator 2.23.3 管理（RabbitmqCluster CRD）
+#   Operator 文档：https://www.rabbitmq.com/kubernetes/operator/using-operator
+#   CRD 字段：     https://www.rabbitmq.com/kubernetes/operator/using-operator#configure
+#   override：     https://www.rabbitmq.com/kubernetes/operator/using-operator#override
+#   集群 / 节点发现：Operator 生成 rabbitmq_peer_discovery_k8s 配置，Pod 名 rabbitmq-server-0..2
+#
+# 为什么用 Operator 而不是自己写 StatefulSet + k8s peer discovery：
+#   - 滚动升级 / 缩容前，Operator 在 preStop 中执行 rabbitmq-upgrade await_online_quorum_plus_one 等检查，
+#     保证 quorum 队列在任意时刻都有多数副本在线（自己写 StatefulSet 需要手工实现这些步骤）；
+#   - Erlang cookie、headless Service、节点发现配置都由 Operator 生成，减少手写配置出错的可能。
+#
+# Operator 自动创建的 Service 名与集群同名（rabbitmq），端口 5672 / 15672 / 15692，应用连接串保持 amqp://…@rabbitmq:5672/。
+# Service 后面有 3 个节点：客户端连到任一节点即可访问所有队列（quorum 队列 leader 可以在其它节点上）。
+#
+# 定义导入：与 compose 共用 rabbitmq.conf（load_definitions + 集群通用设置）与 definitions.json（交换机、策略、未路由队列），
+#   用户与权限来自 Secret rabbitmq-users（scripts/k8s-secrets.sh 渲染）。通过 override 挂载到每个节点。
+# 不注入 Istio sidecar：节点间 Erlang 分布式通信（25672 / 4369）与 Operator 的管理调用不经网格。
+# =============================================================================
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
 metadata:
   name: rabbitmq
-  labels: { app: rabbitmq }
 spec:
-  serviceName: rabbitmq
-  replicas: 1
-  selector: { matchLabels: { app: rabbitmq } }
-  template:
-    metadata:
-      labels: { app: rabbitmq }
-      annotations:
-        prometheus.io/scrape: "true"
-        prometheus.io/port: "15692"
-        prometheus.io/path: /metrics/per-object
-    spec:
-      terminationGracePeriodSeconds: 60
-      # 以 rabbitmq 用户（uid/gid 999）直接运行：以 root 启动时，新 PVC 首次启动会由 root 生成 0400 的
-      #   .erlang.cookie，随后以 rabbitmq 身份运行的 Erlang 读取时报 eacces 并退出（第二次启动入口脚本 chown 后才恢复）。
-      #   实测于 kind + local-path（2026-11-26）。官方镜像支持非 root 运行：https://hub.docker.com/_/rabbitmq
-      #   Pod 安全上下文：https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
-      securityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
-      containers:
-        - name: rabbitmq
-          image: rabbitmq:4.4.1-management
-          imagePullPolicy: IfNotPresent
-          env:
-            # 节点名需稳定（StatefulSet 稳定网络标识）
-            - { name: RABBITMQ_NODENAME, value: rabbit@localhost }
-          ports:
-            - { name: tcp-amqp, containerPort: 5672 }
-            - { name: http-mgmt, containerPort: 15672 }
-            - { name: http-metrics, containerPort: 15692 }
-          readinessProbe:
-            exec: { command: ["rabbitmq-diagnostics", "-q", "check_port_connectivity"] }
-            periodSeconds: 10
-            timeoutSeconds: 10
-          livenessProbe:
-            exec: { command: ["rabbitmq-diagnostics", "-q", "status"] }
-            periodSeconds: 30
-            timeoutSeconds: 15
-            initialDelaySeconds: 30
-          # 内存上限：RabbitMQ 按 cgroup 限制计算内存水位（vm_memory_high_watermark 默认 0.6 → 约 600Mi 时阻塞发布，
-          #   触发 RabbitMQResourceAlarm 告警），而不是按节点总内存：https://www.rabbitmq.com/docs/memory
-          resources:
-            requests: { cpu: 200m, memory: 512Mi }
-            limits: { memory: 1Gi }
-          volumeMounts:
-            - { name: data, mountPath: /var/lib/rabbitmq }
-            - { name: config, mountPath: /etc/rabbitmq/conf.d/20-simple.conf, subPath: rabbitmq.conf }
-            # rabbitmq.conf 中 load_definitions = /etc/rabbitmq/definitions.d（目录导入，按文件名顺序）
-            - { name: config, mountPath: /etc/rabbitmq/definitions.d/10-topology.json, subPath: definitions.json }
-            - { name: users, mountPath: /etc/rabbitmq/definitions.d/20-users.json, subPath: 20-users.json }
-      volumes:
-        - name: config
-          configMap: { name: rabbitmq-config }
-        # 用户与权限（加盐哈希），scripts/k8s-secrets.sh 从 users.local.json 创建
-        - name: users
-          secret: { secretName: rabbitmq-users }
-  volumeClaimTemplates:
-    - metadata: { name: data }
+  replicas: 3
+  image: rabbitmq:4.4.1-management
+  service:
+    type: ClusterIP
+  persistence:
+    storage: 2Gi
+  resources:
+    requests: { cpu: 100m, memory: 384Mi }
+    limits: { memory: 768Mi }
+  # 3 个节点分布在不同 worker（required 反亲和）
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels: { app.kubernetes.io/name: rabbitmq }
+          topologyKey: kubernetes.io/hostname
+  rabbitmq:
+    # Operator 默认已启用 rabbitmq_management、rabbitmq_prometheus、rabbitmq_peer_discovery_k8s
+    additionalConfig: |
+      # 节点内存水位按容器内存限制计算（Operator 默认 0.4 → 这里与 compose 默认一致）
+      vm_memory_high_watermark.relative = 0.6
+  terminationGracePeriodSeconds: 120
+  override:
+    statefulSet:
       spec:
-        accessModes: [ReadWriteOnce]
-        resources: { requests: { storage: 2Gi } }
+        template:
+          metadata:
+            annotations:
+              sidecar.istio.io/inject: "false"
+              # 每个节点的逐队列指标（与 compose 的 rabbitmq 抓取任务一致）
+              prometheus.io/scrape: "true"
+              prometheus.io/port: "15692"
+              prometheus.io/path: /metrics/per-object
+          spec:
+            containers:
+              - name: rabbitmq
+                volumeMounts:
+                  - { name: simple-config, mountPath: /etc/rabbitmq/conf.d/20-simple.conf, subPath: rabbitmq.conf }
+                  - { name: simple-config, mountPath: /etc/rabbitmq/definitions.d/10-topology.json, subPath: definitions.json }
+                  - { name: simple-users, mountPath: /etc/rabbitmq/definitions.d/20-users.json, subPath: 20-users.json }
+            volumes:
+              - name: simple-config
+                configMap: { name: rabbitmq-config }
+              - name: simple-users
+                secret: { secretName: rabbitmq-users }
 ---
-apiVersion: v1
-kind: Service
+# Operator 不自动创建 PDB；3 节点 quorum 队列最多容忍 1 个节点不可用
+#   https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+apiVersion: policy/v1
+kind: PodDisruptionBudget
 metadata:
   name: rabbitmq
-  labels: { app: rabbitmq }
 spec:
-  selector: { app: rabbitmq }
-  ports:
-    - { name: tcp-amqp, port: 5672, targetPort: 5672, appProtocol: tcp }
-    - { name: http-mgmt, port: 15672, targetPort: 15672, appProtocol: http }
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: rabbitmq }

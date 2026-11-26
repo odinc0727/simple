@@ -30,7 +30,13 @@ spec:
             - name: DB_PASSWORD
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_BFF_READER } }
             - name: DATABASE_URL
-              value: "postgresql://bff_reader:$(DB_PASSWORD)@postgres:5432/simple?application_name=bff"
+              value: "postgresql://bff_reader:$(DB_PASSWORD)@postgres-rw:5432/simple?application_name=bff"
+            # Redis Cluster（StatefulSet redis，6 节点）：只需种子节点，客户端用 CLUSTER SLOTS 发现全部拓扑；
+            #   不可用时自动降级（商品缓存直接读数据库），见 docs/middleware.md「Redis」
+            - name: REDIS_ADDRS
+              value: "redis-0.redis-headless:6379,redis-1.redis-headless:6379,redis-2.redis-headless:6379"
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: REDIS_PASSWORD } }
             - name: ORDER_ADDR
               value: "dns:///order:9090"
             - name: RECOMMENDATION_ADDR

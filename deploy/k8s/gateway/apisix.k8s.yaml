@@ -41,6 +41,8 @@ spec:
           env:
             - name: LOADTEST_KEY
               valueFrom: { secretKeyRef: { name: apisix-secrets, key: LOADTEST_KEY } }
+            - name: REDIS_PASSWORD     # limit-count 的 redis-cluster 计数（apisix.yaml）
+              valueFrom: { secretKeyRef: { name: apisix-secrets, key: REDIS_PASSWORD } }
           lifecycle:
             # 停止前等待端点摘除，避免正在建立的连接被拒绝
             preStop: { exec: { command: ["sh", "-c", "sleep 5"] } }

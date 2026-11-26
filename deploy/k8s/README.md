@@ -201,7 +201,7 @@ Collector 地址必须写在 `apisix.yaml` 的 `plugin_metadata`（写在 `plugi
 kubectl -n kafka get kafka,kafkanodepool,kafkatopic,pods,pvc
 #   实测：simple-kafka READY True；dual-role-0 / entity-operator / kafka-exporter / strimzi-cluster-operator 均 Running；
 #         KafkaTopic simple.order-events 6 分区 READY True；PVC data-0-simple-kafka-dual-role-0 5Gi Bound（standard）
-P="kubectl -n simple exec postgres-0 -c postgres -- psql -U postgres -d simple -At -c"
+P="kubectl -n simple exec "$(kubectl -n simple get cluster postgres -o jsonpath={.status.currentPrimary})" -c postgres -- psql -U postgres -d simple -At -c"
 $P "select (select count(*) from order_svc.outbox), (select count(*) from order_svc.outbox where kafka_published_at is null), (select count(*) from analytics_svc.inbox)"
 #   实测：首次打开 relay 时存量 1211 条 outbox 在 30 秒内全部写入 Kafka（1211|0|1211）；
 #         再跑 smoke-graphql + verify-tracing 后 1215|0|1215（outbox 总数 = 已写 Kafka = analytics 去重入库）

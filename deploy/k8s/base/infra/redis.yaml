@@ -1,0 +1,123 @@
+# =============================================================================
+# Redis 8.12 Cluster：6 个节点（3 主 3 从），StatefulSet + headless Service；集群由 scripts/k8s-redis-cluster.sh 组建
+#   集群规范：  https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
+#   扩缩 / 组建：https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/
+#   StatefulSet：https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+#
+# 用途（全部可降级，Redis 不可用时业务不失败）：order 的 Idempotency-Key 快速路径、bff 商品读缓存、
+#   APISIX limit-count 限流计数（policy: redis-cluster，allow_degradation: true）。为什么用 Cluster 而不是 Sentinel：
+#   docs/middleware.md#redis。
+#
+# 关键设置（启动脚本 deploy/compose/redis/redis-start.sh，经 ConfigMap redis-scripts 挂载）：
+#   cluster-announce-hostname = <pod>.redis-headless.simple.svc.cluster.local，cluster-preferred-endpoint-type hostname：
+#     CLUSTER SLOTS / MOVED 返回稳定的 DNS 名而不是 Pod IP，Pod 重建换 IP 后客户端照样能连上
+#   nodes.conf（节点 ID、槽位表）保存在 PVC 上：Pod 重建后以原身份重新加入集群
+#   cluster-bus-port-protected-mode no：Redis 8.12 起未启用 tls-cluster 时必须显式声明（总线端口只在集群网络内可达）
+#   PDB maxUnavailable 1 + topologySpreadConstraints（6 个 Pod 均匀分布在 3 个 worker 上，每个 worker 2 个）
+#   不注入 Istio sidecar：集群总线（16379）是节点之间的二进制协议，客户端会直连 MOVED 返回的各节点地址
+# 指标：每个 Pod 带一个 redis_exporter 容器（:9121），由 Prometheus 的 kubernetes-pods 任务按注解抓取。
+# =============================================================================
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-headless
+  labels: { app: redis }
+spec:
+  clusterIP: None
+  # 组建集群前 Pod 未就绪也要能解析（redis-cli --cluster create 需要所有节点地址）
+  publishNotReadyAddresses: true
+  selector: { app: redis }
+  ports:
+    - { name: tcp-redis, port: 6379, targetPort: 6379, appProtocol: tcp }
+    - { name: tcp-bus, port: 16379, targetPort: 16379, appProtocol: tcp }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  labels: { app: redis }
+spec:
+  serviceName: redis-headless
+  replicas: 6
+  podManagementPolicy: Parallel
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata:
+      labels: { app: redis }
+      annotations:
+        sidecar.istio.io/inject: "false"
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9121"
+        prometheus.io/path: /metrics
+    spec:
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          # 不把带 NoSchedule 污点的控制面节点算作一个拓扑域（默认 Ignore 会算进去，导致 Pod 一直 Pending）
+          #   https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/#spread-constraint-definition
+          nodeTaintsPolicy: Honor
+          labelSelector: { matchLabels: { app: redis } }
+      securityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
+      containers:
+        - name: redis
+          image: redis:8.12.0-trixie
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POD_NAME
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: REDIS_PASSWORD } }
+            - { name: REDIS_ANNOUNCE_HOSTNAME, value: "$(POD_NAME).redis-headless.simple.svc.cluster.local" }
+            - name: REDIS_PEERS
+              value: >-
+                redis-0.redis-headless.simple.svc.cluster.local redis-1.redis-headless.simple.svc.cluster.local
+                redis-2.redis-headless.simple.svc.cluster.local redis-3.redis-headless.simple.svc.cluster.local
+                redis-4.redis-headless.simple.svc.cluster.local redis-5.redis-headless.simple.svc.cluster.local
+          # 与 compose 共用的启动脚本（deploy/compose/redis/redis-start.sh）：redis-server 参数 +
+          #   Pod 重建换 IP 后按 DNS 名重新 CLUSTER MEET 对等节点
+          command: ["bash", "/scripts/redis-start.sh"]
+          ports:
+            - { name: tcp-redis, containerPort: 6379 }
+            - { name: tcp-bus, containerPort: 16379 }
+          readinessProbe:
+            exec: { command: ["bash", "-c", 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'] }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["bash", "-c", 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG'] }
+            periodSeconds: 15
+            failureThreshold: 4
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: scripts, mountPath: /scripts }
+        - name: exporter
+          image: oliver006/redis_exporter:v1.99.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: REDIS_ADDR, value: "redis://localhost:6379" }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: REDIS_PASSWORD } }
+          ports: [{ name: http-metrics, containerPort: 9121 }]
+          resources:
+            requests: { cpu: 5m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: scripts
+          configMap: { name: redis-scripts }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 256Mi } }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: redis } }

@@ -34,7 +34,13 @@ spec:
             - name: DB_PASSWORD
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_ORDER_SVC } }
             - name: DATABASE_URL
-              value: "postgres://order_svc:$(DB_PASSWORD)@postgres:5432/simple?application_name=order&pool_max_conns=40"
+              value: "postgres://order_svc:$(DB_PASSWORD)@postgres-rw:5432/simple?application_name=order&pool_max_conns=40"
+            # Redis Cluster（StatefulSet redis，6 节点）：只需种子节点，客户端用 CLUSTER SLOTS 发现全部拓扑；
+            #   不可用时自动降级（幂等键快速路径回落到数据库唯一约束），见 docs/middleware.md「Redis」
+            - name: REDIS_ADDRS
+              value: "redis-0.redis-headless:6379,redis-1.redis-headless:6379,redis-2.redis-headless:6379"
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: REDIS_PASSWORD } }
             - name: RABBITMQ_USER
               valueFrom: { secretKeyRef: { name: simple-secrets, key: RABBITMQ_USER } }
             - name: RABBITMQ_PASSWORD

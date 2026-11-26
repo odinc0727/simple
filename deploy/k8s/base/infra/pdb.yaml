@@ -3,9 +3,13 @@
 #   https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 #   https://kubernetes.io/docs/tasks/run-application/configure-pdb/
 # 只为多副本工作负载设置：pricing（2 副本）保证驱逐时至少 1 个在服务。
-# 单副本工作负载（postgres、rabbitmq、其余应用）不设 PDB：minAvailable: 1 会让 drain 永远卡住，
-#   maxUnavailable: 1 又等于没有保护；单副本的可用性靠扩副本（应用）或 Operator 高可用（数据库 / MQ）解决。
-# Kafka 的 PDB 由 Strimzi 自动创建（spec.kafka.template.podDisruptionBudget，默认 maxUnavailable: 1）。
+# 单副本应用不设 PDB：minAvailable: 1 会让 drain 永远卡住，maxUnavailable: 1 又等于没有保护；
+#   单副本的可用性靠扩副本解决（kind 在单机上内存有限，见 docs/middleware.md「资源」）。
+# 数据层 3 节点集群各自的 PDB 与工作负载放在一起：
+#   PostgreSQL：CNPG 自动创建（spec.enablePDB，主库 / 副本各一个），postgres-cluster.yaml
+#   RabbitMQ：  rabbitmq.yaml（maxUnavailable: 1，保持 quorum 多数派）
+#   Redis：     redis.yaml（maxUnavailable: 1）
+#   Kafka：     Strimzi 自动创建（spec.kafka.template.podDisruptionBudget，默认 maxUnavailable: 1）
 # =============================================================================
 apiVersion: policy/v1
 kind: PodDisruptionBudget

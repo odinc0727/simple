@@ -37,8 +37,27 @@ routes:
       opentelemetry: { sampler: { name: parent_base, options: { root: { name: always_on } } } }
       # 每个客户端 IP：稳定 20 rps，突发 10（超出 burst 直接 429）
       limit-req: { rate: 20, burst: 10, key_type: var, key: remote_addr, rejected_code: 429, rejected_msg: "rate limited" }
-      # 每个客户端 IP 每分钟最多 600 次（返回 X-RateLimit-* 头）
-      limit-count: { count: 600, time_window: 60, key_type: var, key: remote_addr, rejected_code: 429, policy: local, show_limit_quota_header: true }
+      # 每个客户端 IP 每分钟最多 600 次（返回 X-RateLimit-* 头）。计数放在 Redis Cluster（policy redis-cluster）：
+      #   APISIX 多副本 / 滚动重启时共享同一个计数窗口（policy local 时每个副本各算各的，实际限额 = 600 × 副本数）。
+      #   allow_degradation: true —— Redis 不可用时放行请求（只记错误日志），网关不因限流存储故障而拒绝服务；
+      #   redis_timeout 200ms：Redis 慢时尽快放弃。节点地址是 StatefulSet 的稳定 DNS 名，只需列出种子节点。
+      #   https://apisix.apache.org/docs/apisix/plugins/limit-count/#attributes
+      limit-count:
+        count: 600
+        time_window: 60
+        key_type: var
+        key: remote_addr
+        rejected_code: 429
+        show_limit_quota_header: true
+        policy: redis-cluster
+        redis_cluster_name: simple-redis
+        redis_cluster_nodes:
+          - redis-0.redis-headless.simple.svc.cluster.local:6379
+          - redis-1.redis-headless.simple.svc.cluster.local:6379
+          - redis-2.redis-headless.simple.svc.cluster.local:6379
+        redis_password: "${{REDIS_PASSWORD}}"
+        redis_timeout: 200
+        allow_degradation: true
       # 单 IP 并发上限（舱壁）
       limit-conn: { conn: 50, burst: 20, default_conn_delay: 0.1, key_type: var, key: remote_addr, rejected_code: 503 }
       # 上游连续 3 次 5xx → 熔断（直接返回 503），之后指数退避试探恢复，最长 30s

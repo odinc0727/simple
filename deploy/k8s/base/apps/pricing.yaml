@@ -17,6 +17,14 @@ spec:
         prometheus.io/path: "/brpc_metrics"
     spec:
       terminationGracePeriodSeconds: 30
+      # 2 个副本尽量分到不同 worker（软约束 ScheduleAnyway：资源不够时仍可调度到同一节点）
+      #   https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          nodeTaintsPolicy: Honor
+          labelSelector: { matchLabels: { app: pricing } }
       containers:
         - name: pricing
           image: simple/pricing:dev

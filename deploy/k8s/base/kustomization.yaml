@@ -10,9 +10,10 @@ labels:
   - pairs: { app.kubernetes.io/part-of: simple }
 resources:
   - namespace.yaml
-  - infra/postgres.yaml
+  - infra/postgres-cluster.yaml
   - infra/migrate-job.yaml
   - infra/rabbitmq.yaml
+  - infra/redis.yaml
   - infra/postgres-exporter.yaml
   - infra/pdb.yaml
   - infra/postgres-backup.yaml
@@ -27,6 +28,9 @@ resources:
   - apps/bff.yaml
   - apps/web.yaml
 configMapGenerator:
+  - name: redis-scripts
+    files:
+      - redis-start.sh=../../compose/redis/redis-start.sh
   - name: rabbitmq-config
     files:
       - rabbitmq.conf=../../compose/rabbitmq/rabbitmq.conf

@@ -21,3 +21,14 @@ nodes:
       - { containerPort: 30080, hostPort: 18080, listenAddress: "127.0.0.1", protocol: TCP }
       - { containerPort: 30090, hostPort: 19090, listenAddress: "127.0.0.1", protocol: TCP }
       - { containerPort: 30300, hostPort: 13000, listenAddress: "127.0.0.1", protocol: TCP }
+  # 3 个 worker：PostgreSQL（CNPG）/ RabbitMQ / Kafka 各 3 个实例按 requiredDuringScheduling 反亲和分布到不同 worker，
+  #   Redis 6 个节点用 topologySpreadConstraints 每个 worker 2 个。控制面节点保留 kubeadm 的
+  #   node-role.kubernetes.io/control-plane:NoSchedule 污点（kind 多节点集群默认行为），不跑业务 Pod。
+  #   所有节点共享宿主机（box）的 8 CPU / 15 GB 内存，所以“节点故障”演练用删除 Pod 模拟，而不是停掉整个 kind 节点。
+  #   https://kind.sigs.k8s.io/docs/user/configuration/#nodes
+  - role: worker
+    image: kindest/node:v1.37.0
+  - role: worker
+    image: kindest/node:v1.37.0
+  - role: worker
+    image: kindest/node:v1.37.0
