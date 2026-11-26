@@ -35,8 +35,11 @@ spec:
             exec: { command: ["pg_isready", "-U", "postgres"] }
             periodSeconds: 15
             failureThreshold: 4
+          # 内存上限留出 shared_buffers（默认 128MB）+ max_connections=300 个后端的 work_mem 余量；
+          #   超限会被 OOMKilled（KubeContainerOOMKilled 告警），生产按 shared_buffers≈25% limit 调参
           resources:
             requests: { cpu: 200m, memory: 512Mi }
+            limits: { memory: 2Gi }
           volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
   volumeClaimTemplates:
     - metadata: { name: data }

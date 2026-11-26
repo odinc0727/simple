@@ -104,6 +104,12 @@ spec:
           readinessProbe:
             httpGet: { path: /ready, port: 3200 }
             initialDelaySeconds: 5
+          # /ready 在 ingester 环未就绪时也返回非 200，用作存活探针会误杀；存活只看进程能否响应 /metrics
+          livenessProbe:
+            httpGet: { path: /metrics, port: 3200 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits: { memory: 1Gi }
@@ -163,6 +169,11 @@ spec:
           readinessProbe:
             httpGet: { path: /ready, port: 3100 }
             initialDelaySeconds: 10
+          livenessProbe:
+            httpGet: { path: /metrics, port: 3100 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits: { memory: 1Gi }
@@ -225,8 +236,15 @@ spec:
             - { name: http, containerPort: 3000 }
           readinessProbe:
             httpGet: { path: /api/health, port: 3000 }
+          # /api/health 同时检查数据库（SQLite）连通：https://grafana.com/docs/grafana/latest/developers/http_api/other/#returns-health-information-about-grafana
+          livenessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 4
           resources:
             requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
           volumeMounts:
             # /var/lib/grafana：SQLite 数据库（用户、手工创建的看板、告警状态）等
             - { name: data, mountPath: /var/lib/grafana }

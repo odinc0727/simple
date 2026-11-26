@@ -1,0 +1,46 @@
+# =============================================================================
+# postgres_exporter：PostgreSQL 指标（连接数、死元组、锁、长事务、复制延迟、数据库大小等）
+#   https://github.com/prometheus-community/postgres_exporter
+#   以最小权限角色 postgres_exporter（pg_monitor，迁移 0015）连接；密码来自 Secret simple-secrets
+#   告警规则见 deploy/k8s/monitoring/alerts.yml 的 postgres 分组
+# 单独的 Deployment（而非 postgres Pod 里的边车）：Istio 的指标合并（15020）只合并一个应用端口，
+#   postgres Pod 本身没有应用指标端口，独立部署更清晰，也能单独重启 / 升级。
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-exporter
+  labels: { app: postgres-exporter }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: postgres-exporter } }
+  template:
+    metadata:
+      labels: { app: postgres-exporter, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9187"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534 }
+      containers:
+        - name: postgres-exporter
+          image: prometheuscommunity/postgres-exporter:v0.21.1
+          env:
+            - { name: DATA_SOURCE_URI, value: "postgres:5432/simple?sslmode=disable" }
+            - { name: DATA_SOURCE_USER, value: postgres_exporter }
+            - name: DATA_SOURCE_PASS
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_POSTGRES_EXPORTER } }
+          ports: [{ name: http-metrics, containerPort: 9187 }]
+          # exporter 本身的存活；数据库是否可达由指标 pg_up 反映（PostgresDown 告警），不放进探针，
+          #   否则数据库故障时 exporter 被反复重启、反而丢失 pg_up=0 这一信号
+          readinessProbe:
+            httpGet: { path: /, port: http-metrics }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /, port: http-metrics }
+            periodSeconds: 30
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

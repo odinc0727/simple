@@ -43,8 +43,11 @@ spec:
             periodSeconds: 30
             timeoutSeconds: 15
             initialDelaySeconds: 30
+          # 内存上限：RabbitMQ 按 cgroup 限制计算内存水位（vm_memory_high_watermark 默认 0.6 → 约 600Mi 时阻塞发布，
+          #   触发 RabbitMQResourceAlarm 告警），而不是按节点总内存：https://www.rabbitmq.com/docs/memory
           resources:
             requests: { cpu: 200m, memory: 512Mi }
+            limits: { memory: 1Gi }
           volumeMounts:
             - { name: data, mountPath: /var/lib/rabbitmq }
             - { name: config, mountPath: /etc/rabbitmq/conf.d/20-simple.conf, subPath: rabbitmq.conf }

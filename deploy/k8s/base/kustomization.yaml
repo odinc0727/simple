@@ -13,6 +13,8 @@ resources:
   - infra/postgres.yaml
   - infra/migrate-job.yaml
   - infra/rabbitmq.yaml
+  - infra/postgres-exporter.yaml
+  - infra/pdb.yaml
   - apps/promotion.yaml
   - apps/pricing.yaml
   - apps/risk.yaml
