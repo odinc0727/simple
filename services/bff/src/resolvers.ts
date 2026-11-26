@@ -10,6 +10,7 @@ import { GraphQLError } from 'graphql';
 import { Counter } from '@prometheus-io/client';
 import { config } from './config.js';
 import { query, withCustomer } from './db.js';
+import { likeEscape } from './sql.js';
 import { grpc, orderClient, recommendationClient, unary, type OrderMsg, type SimilarMsg } from './grpc.js';
 import { log } from './log.js';
 import { ReadThroughCache, createRedisCluster } from './cache.js';
@@ -57,17 +58,30 @@ function fromGrpc(err: unknown): GraphQLError {
 }
 
 interface ProductRow { id: string; sku: string; name: string; category: string; price_cents: string; available: string }
-const PRODUCT_SQL = `
-  SELECT p.id, p.sku, p.name, p.category, p.price_cents, coalesce(sum(s.available), 0) AS available
+// 商品读路径的公共 SELECT：可售库存按商品在各仓汇总（v_stock_levels 经 sku 唯一索引 + stock (product_id, warehouse_id) 唯一索引，
+// 每个商品只读自己的几行库存）。%s 是 WHERE 条件（列表 / 搜索 / 详情只看在售商品），%o 是排序 / 分页。
+const PRODUCT_SELECT = `
+  SELECT p.id, p.sku, p.name, p.category, p.price_cents,
+         coalesce((SELECT sum(v.available) FROM ops.v_stock_levels v WHERE v.sku = p.sku), 0) AS available
     FROM catalog.products p
-    LEFT JOIN ops.v_stock_levels s ON s.sku = p.sku
-   WHERE p.active %s
-   GROUP BY p.id
-   ORDER BY p.sku`;
+   WHERE %s
+   %o`;
+const productSql = (where: string, tail: string) => PRODUCT_SELECT.replace('%s', where).replace('%o', tail);
 const toProduct = (r: ProductRow) => ({
   id: r.id, sku: r.sku, name: r.name, category: r.category,
   priceCents: Number(r.price_cents), available: Number(r.available),
 });
+/** 每页条数：默认 20，最多 50（不再一次返回全部商品：真实数据 2 万 SKU 时整表 + 逐个推荐要数秒，见 docs/db-performance.md） */
+const pageSize = (n: number | undefined) => Math.min(Math.max(n ?? 20, 1), 50);
+
+/** 类目编码 → 叶子编码列表（一级类目展开为全部子类目）；未知编码返回空数组 */
+async function leafCategories(code: string): Promise<string[]> {
+  return productCache.get(`bff:category-leaves:v1:${code}`, async () =>
+    (await query<{ code: string }>(
+      `SELECT code FROM catalog.categories WHERE code = $1 AND NOT EXISTS (SELECT 1 FROM catalog.categories c WHERE c.parent_code = $1)
+       UNION ALL
+       SELECT code FROM catalog.categories WHERE parent_code = $1`, [code])).map((r) => r.code));
+}
 
 async function loadOrder(ctx: Ctx, id: string) {
   const customerId = requireCustomer(ctx);
@@ -95,14 +109,63 @@ export const resolvers = {
   Query: {
     customers: async () =>
       query<{ id: string; name: string; tier: string }>(
-        // 仅用于演示环境切换客户：只列出种子客户，不列 5000 个压测客户
-        `SELECT id, name, tier FROM catalog.customers WHERE id <= '019abb00-0000-7000-8000-ffffffffffff' ORDER BY id`),
-    products: async () => productCache.get('bff:products:v1', async () =>
-      (await query<ProductRow>(PRODUCT_SQL.replace('%s', ''))).map(toProduct)),
+        // 仅用于演示环境切换客户：只列出 0008 的种子客户（UUID 前缀 019abb00-0000-7000-8000-）。
+        // 旧写法 id <= '019abb00-…-ffffffffffff' 把“比种子更早创建”的客户都算进来了：UUIDv7 按时间递增，
+        // 真实数据集里 2026-11-25 之前注册的客户（14.9 万）全部满足，单次返回 6.9 MB。两端都限定后是主键范围扫描。
+        `SELECT id, name, tier FROM catalog.customers
+          WHERE id BETWEEN '019abb00-0000-7000-8000-000000000000' AND '019abb00-0000-7000-8000-ffffffffffff'
+          ORDER BY id`),
+    categories: async () => productCache.get('bff:categories:v1', async () => {
+      const rows = await query<{ code: string; parent_code: string | null; name: string }>(
+        'SELECT code, parent_code, name FROM catalog.categories ORDER BY sort, code');
+      return rows.filter((r) => r.parent_code === null).map((t) => ({
+        code: t.code, name: t.name,
+        children: rows.filter((c) => c.parent_code === t.code).map((c) => ({ code: c.code, name: c.name, children: [] })),
+      }));
+    }),
+    // 按 sku 键集分页（after = 上一页最后一个 sku）：OFFSET 翻到后面要先读完前面所有行，键集分页每页代价相同
+    //   https://www.postgresql.org/docs/19/queries-limit.html
+    products: async (_: unknown, a: { category?: string | null; after?: string | null; limit?: number }) => {
+      const limit = pageSize(a.limit);
+      const after = a.after ?? '';
+      const key = `bff:products:v2:${a.category ?? '*'}:${after}:${limit}`;
+      return productCache.get(key, async () => {
+        if (a.category) {
+          const leaves = await leafCategories(a.category);
+          if (leaves.length === 0) return [];
+          // 叶子类目用等值条件：能按 (category, sku) WHERE active 索引直接有序读出一页（0024）；
+          // = ANY(数组) 时规划器不会拿它做有序扫描。一级类目展开成多个叶子，在售占比高，沿 sku 索引过滤即可。
+          if (leaves.length === 1) {
+            return (await query<ProductRow>(productSql('p.active AND p.category = $1 AND p.sku > $2', 'ORDER BY p.sku LIMIT $3'),
+              [leaves[0], after, limit])).map(toProduct);
+          }
+          return (await query<ProductRow>(productSql('p.active AND p.category = ANY($1::text[]) AND p.sku > $2', 'ORDER BY p.sku LIMIT $3'),
+            [leaves, after, limit])).map(toProduct);
+        }
+        return (await query<ProductRow>(productSql('p.active AND p.sku > $1', 'ORDER BY p.sku LIMIT $2'), [after, limit])).map(toProduct);
+      });
+    },
+    // 商品名子串搜索（不缓存：长尾查询词命中率低）。
+    // 2 个字符及以上：先用 catalog.name_bigrams 的 GIN 索引按“二元组包含”预筛，再用 ILIKE 精确复核（0024）。
+    //   真实数据 307 个关键词实测平均 6.16 → 0.19 ms；中文常见 2 字词（手机、鼠标）pg_trgm 帮不上，见迁移注释。
+    // 1 个字符：没有二元组（空数组被任何数组包含，加了反而让规划器误用索引），保持原来的 ILIKE。
+    searchProducts: async (_: unknown, a: { query: string; after?: string | null; limit?: number }) => {
+      const q = a.query.trim();
+      const chars = [...q].length; // 按 Unicode 码点计数，与 PostgreSQL char_length 一致
+      if (chars === 0 || chars > 50) {
+        throw new GraphQLError('query must be 1..50 characters', { extensions: { code: 'BAD_USER_INPUT' } });
+      }
+      const where = chars >= 2
+        ? `p.active AND catalog.name_bigrams(p.name) @> catalog.name_bigrams($4) AND p.name ILIKE '%' || $1 || '%' AND p.sku > $2`
+        : `p.active AND p.name ILIKE '%' || $1 || '%' AND p.sku > $2`;
+      const params: unknown[] = [likeEscape(q), a.after ?? '', pageSize(a.limit)];
+      if (chars >= 2) params.push(q);
+      return (await query<ProductRow>(productSql(where, 'ORDER BY p.sku LIMIT $3'), params)).map(toProduct);
+    },
     product: async (_: unknown, { id }: { id: string }) => {
       if (!UUID.test(id)) return null;
       return productCache.get(`bff:product:v1:${id}`, async () => {
-        const rows = await query<ProductRow>(PRODUCT_SQL.replace('%s', 'AND p.id = $1'), [id]);
+        const rows = await query<ProductRow>(productSql('p.active AND p.id = $1', ''), [id]);
         return rows[0] ? toProduct(rows[0]) : null;
       });
     },
@@ -179,7 +242,8 @@ export const resolvers = {
 
   OrderItem: {
     product: async (i: { productId: string }) => {
-      const rows = await query<ProductRow>(PRODUCT_SQL.replace('%s', 'AND p.id = $1'), [i.productId]);
+      // 订单明细里的商品可能已下架（真实数据集约 5%），仍要显示名称，所以这里不加 p.active
+      const rows = await query<ProductRow>(productSql('p.id = $1', ''), [i.productId]);
       return rows[0] ? toProduct(rows[0]) : null;
     },
   },

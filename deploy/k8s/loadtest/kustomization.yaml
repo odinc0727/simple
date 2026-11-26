@@ -8,4 +8,4 @@ namespace: simple
 resources: [k6-job.yaml]
 configMapGenerator:
   - name: k6-scripts
-    files: [graphql.js=../../../loadtest/graphql.js]
+    files: [graphql.js=../../../loadtest/graphql.js, hot.js=../../../loadtest/lib/hot.js]

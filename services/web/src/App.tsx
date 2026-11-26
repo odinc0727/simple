@@ -79,14 +79,18 @@ export function App() {
 }
 
 function Shop({ onPlaced }: { onPlaced: (id: string) => void }) {
-  const { data, loading, error } = useQuery<{ products: Product[] }>(PRODUCTS);
+  const [category, setCategory] = useState('');
+  const [q, setQ] = useState('');
+  const search = q.trim().length > 0;
+  const { data, loading, error } = useQuery<{ categories: { code: string; name: string }[]; products?: Product[]; searchProducts?: Product[] }>(
+    PRODUCTS, { variables: { category: category || null, q: q.trim(), search } });
   const [cart, setCart] = useState<Record<string, number>>({});
   const [city, setCity] = useState<keyof typeof CITIES>('上海');
   const [msg, setMsg] = useState<string | null>(null);
   const [placeOrder, { loading: placing }] = useMutation<{ placeOrder: { id: string } }>(PLACE_ORDER, {
     refetchQueries: [PRODUCTS, MY_ORDERS],
   });
-  const products = data?.products ?? [];
+  const products = (search ? data?.searchProducts : data?.products) ?? [];
   const total = useMemo(
     () => products.reduce((s, p) => s + (cart[p.id] ?? 0) * p.priceCents, 0), [products, cart]);
 
@@ -109,11 +113,20 @@ function Shop({ onPlaced }: { onPlaced: (id: string) => void }) {
     }
   }
 
-  if (loading) return <section>加载商品…</section>;
   if (error) return <section className="error">{errorText(error)}</section>;
   return (
     <section>
       <h2>商品</h2>
+      <div className="row">
+        <label>类目：
+          <select value={category} onChange={(e) => setCategory(e.target.value)} data-testid="category">
+            <option value="">全部</option>
+            {(data?.categories ?? []).map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
+          </select>
+        </label>
+        <label>搜索：<input value={q} onChange={(e) => setQ(e.target.value)} placeholder="商品名，如 蓝牙耳机" data-testid="search" /></label>
+        {loading && <span className="muted">加载商品…</span>}
+      </div>
       <table data-testid="products">
         <thead><tr><th>SKU</th><th>名称</th><th>价格</th><th>可用库存</th><th>相似推荐</th><th>数量</th></tr></thead>
         <tbody>

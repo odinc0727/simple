@@ -9,9 +9,15 @@ export const CUSTOMERS = gql`
   query Customers { customers { id name tier } }
 `;
 
+// 商品分页（每页 20，按 sku）；有搜索词时改用 searchProducts。真实数据 2 万 SKU，不再一次取全部
 export const PRODUCTS = gql`
-  query Products {
-    products {
+  query Products($category: String, $q: String!, $search: Boolean!) {
+    categories { code name }
+    products(category: $category, limit: 20) @skip(if: $search) {
+      id sku name category priceCents available
+      similar(limit: 2) { id sku name distance }
+    }
+    searchProducts(query: $q, limit: 20) @include(if: $search) {
       id sku name category priceCents available
       similar(limit: 2) { id sku name distance }
     }

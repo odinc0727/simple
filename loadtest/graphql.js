@@ -1,7 +1,9 @@
 // =============================================================================
 // k6 压测脚本：经 APISIX 网关压 GraphQL BFF（集群内运行，见 deploy/k8s/loadtest/k6-job.yaml）
 // =============================================================================
-// 流量构成：60% 商品列表 + 相似推荐（读）、30% 我的订单（读）、10% 下单（写）
+// 流量构成（客户、商品、搜索词都从真实数据集按热度抽样，见 loadtest/lib/hot.js）：
+//   25% 类目分页列表、20% 商品名搜索、15% 商品详情 + 相似推荐、
+//   30% 我的订单（其中 1/3 再打开最近一单的详情 + 时间线）、10% 下单（写）
 // 认证：带 x-loadtest-key 头 → 命中 APISIX 的 graphql-loadtest 路由（消费者 loadtest），
 //       不受按 IP 的 limit-req / limit-count 限流（否则同一个 Pod IP 很快被限到 20 rps）。
 //       不带该头（-e LOADTEST_KEY=）时走普通路由，可用来观察网关限流（429）。
@@ -15,14 +17,11 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter } from 'k6/metrics';
+import { cart, categories, customers, keywords, pick, products, weighted } from './lib/hot.js';
 
 const BASE = __ENV.BASE_URL || 'http://apisix.gateway:9080';
 // 没有默认值（仓库里不放密钥）：K8S Job 从 Secret 注入；compose 直接压 bff 时不需要（不经 APISIX）
 const KEY = __ENV.LOADTEST_KEY || '';
-const PRODUCTS = [
-  '019abb00-0000-7000-8000-000000000101', '019abb00-0000-7000-8000-000000000102',
-  '019abb00-0000-7000-8000-000000000104', '019abb00-0000-7000-8000-000000000105',
-];
 const gatewayLimited = new Counter('gateway_rate_limited');
 const bizErrors = new Counter('graphql_business_errors');
 
@@ -40,15 +39,16 @@ export const options = {
   thresholds: {
     'http_req_failed{expected_response:true}': ['rate<0.01'],
     'http_req_duration{op:products}': ['p(95)<300'],
+    'http_req_duration{op:search}': ['p(95)<300'],
+    'http_req_duration{op:product}': ['p(95)<300'],
+    'http_req_duration{op:myOrders}': ['p(95)<300'],
+    'http_req_duration{op:order}': ['p(95)<300'],
     'http_req_duration{op:placeOrder}': ['p(95)<500'],
   },
 };
 
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const customer = () => `019abb01-0000-7000-8000-${(1 + Math.floor(Math.random() * 5000)).toString(16).padStart(12, '0')}`;
-
-function gql(op, query, variables) {
-  const headers = { 'Content-Type': 'application/json', 'x-customer-id': customer() };
+function gql(op, customer, query, variables) {
+  const headers = { 'Content-Type': 'application/json', 'x-customer-id': customer };
   if (KEY) headers['x-loadtest-key'] = KEY;
   const res = http.post(`${BASE}/graphql`, JSON.stringify({ query, variables }), {
     headers,
@@ -56,20 +56,38 @@ function gql(op, query, variables) {
     // 429 = 网关限流，是“预期内”的拒绝，不计入 http_req_failed
     responseCallback: http.expectedStatuses(200, 429),
   });
-  if (res.status === 429) { gatewayLimited.add(1); return; }
+  if (res.status === 429) { gatewayLimited.add(1); return null; }
   const ok = check(res, { [`${op} 200 without errors`]: (r) => r.status === 200 && !r.json('errors') });
   if (!ok && res.status === 200) bizErrors.add(1, { code: String(res.json('errors.0.extensions.code')) });
+  return ok ? res.json('data') : null;
 }
 
 export default function () {
+  const c = weighted(customers);
   const r = Math.random();
-  if (r < 0.6) {
-    gql('products', '{ products { sku available similar(limit: 2) { sku } } }');
-  } else if (r < 0.9) {
-    gql('myOrders', '{ myOrders(limit: 5) { id status totalCents } }');
+  if (r < 0.25) {
+    // 类目列表：一半看第一页，一半接着翻第二页（键集分页 after = 上一页最后一个 sku）
+    const cat = pick(categories);
+    const d = gql('products', c[0], 'query($c: String, $a: String) { products(category: $c, after: $a, limit: 20) { sku available } }', { c: cat });
+    const page = d && d.products;
+    if (page && page.length === 20 && Math.random() < 0.5) {
+      gql('products', c[0], 'query($c: String, $a: String) { products(category: $c, after: $a, limit: 20) { sku available } }',
+        { c: cat, a: page[19].sku });
+    }
+  } else if (r < 0.45) {
+    gql('search', c[0], 'query($q: String!) { searchProducts(query: $q, limit: 20) { sku name available } }', { q: pick(keywords) });
+  } else if (r < 0.60) {
+    gql('product', c[0], 'query($id: ID!) { product(id: $id) { sku available similar(limit: 5) { sku } } }', { id: weighted(products)[0] });
+  } else if (r < 0.90) {
+    const d = gql('myOrders', c[0], '{ myOrders(limit: 10) { id status totalCents } }');
+    const list = d && d.myOrders;
+    if (list && list.length && Math.random() < 1 / 3) {
+      gql('order', c[0], 'query($id: ID!) { order(id: $id) { status items { productId quantity } timeline { toStatus changedAt } } }',
+        { id: list[0].id });
+    }
   } else {
-    gql('placeOrder', 'mutation($i: PlaceOrderInput!) { placeOrder(input: $i) { id status } }', {
-      i: { items: [{ productId: pick(PRODUCTS), quantity: 1 }], shipToLon: 121.47, shipToLat: 31.23 },
+    gql('placeOrder', c[0], 'mutation($i: PlaceOrderInput!) { placeOrder(input: $i) { id status } }', {
+      i: { items: cart().map((x) => ({ productId: x.id, quantity: x.qty })), shipToLon: c[2], shipToLat: c[3] },
     });
   }
 }

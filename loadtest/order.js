@@ -13,16 +13,10 @@
 import http from 'k6/http';
 import { check } from 'k6';
 import { Counter, Trend } from 'k6/metrics';
+import { cart, customers, pick, weighted } from './lib/hot.js';
 
 const BASE = __ENV.BASE_URL || 'http://order:8080';
 const CUSTOMERS = ['019abb00-0000-7000-8000-000000000001', '019abb00-0000-7000-8000-000000000002'];
-const PRODUCTS = [
-  '019abb00-0000-7000-8000-000000000101', '019abb00-0000-7000-8000-000000000102',
-  '019abb00-0000-7000-8000-000000000103', '019abb00-0000-7000-8000-000000000104',
-  '019abb00-0000-7000-8000-000000000105',
-];
-// 收货坐标：上海 / 北京 / 深圳附近，触发不同的最近仓库
-const PLACES = [[121.47, 31.23], [116.40, 39.90], [114.06, 22.54], [120.15, 30.27]];
 
 const degraded = new Counter('orders_pricing_degraded');
 const quotaRejected = new Counter('orders_quota_rejected');
@@ -47,23 +41,13 @@ export const options = {
   },
 };
 
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const loadCustomer = (n) => `019abb01-0000-7000-8000-${n.toString(16).padStart(12, '0')}`;
-
 export default function () {
-  // 默认在 5000 个压测客户中随机（见 db/migrations/0010_seed_loadtest.sql），分摊“每客户每分钟 30 单”的业务配额；
-  // 想观察业务配额限流（HTTP 429）时，加 -e FIXED_CUSTOMER=1 只用 2 个种子客户
-  const customer = __ENV.FIXED_CUSTOMER ? pick(CUSTOMERS) : loadCustomer(1 + Math.floor(Math.random() * 5000));
-  const [lon, lat] = pick(PLACES);
-  const lines = 1 + Math.floor(Math.random() * 3);
-  const items = [];
-  const used = new Set();
-  for (let i = 0; i < lines; i++) {
-    const p = pick(PRODUCTS);
-    if (used.has(p)) continue;
-    used.add(p);
-    items.push({ product_id: p, quantity: 1 + Math.floor(Math.random() * 3) });
-  }
+  // 客户与商品从真实数据集按热度抽样（loadtest/lib/hot.js；没有数据集时退回固定种子）；收货地址 = 客户自己的坐标，
+  //   最近仓库因此分散到全国各仓。想观察业务配额限流（HTTP 429）时，加 -e FIXED_CUSTOMER=1 只用 2 个种子客户
+  const c = weighted(customers);
+  const customer = __ENV.FIXED_CUSTOMER ? pick(CUSTOMERS) : c[0];
+  const [lon, lat] = [c[2], c[3]];
+  const items = cart().map((x) => ({ product_id: x.id, quantity: x.qty }));
   const res = http.post(`${BASE}/v1/orders`, JSON.stringify({ customer_id: customer, items, ship_to: { lon, lat } }), {
     headers: { 'Content-Type': 'application/json' },
     responseCallback: http.expectedStatuses(201, 429),

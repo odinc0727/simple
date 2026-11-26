@@ -23,6 +23,13 @@ export const typeDefs = /* GraphQL */ `
     similar(limit: Int = 3): [SimilarProduct!]!
   }
 
+  "两级类目树（catalog.categories）：一级类目的 children 是叶子类目"
+  type Category {
+    code: ID!
+    name: String!
+    children: [Category!]!
+  }
+
   type SimilarProduct {
     id: ID!
     sku: String!
@@ -123,7 +130,11 @@ export const typeDefs = /* GraphQL */ `
 
   type Query {
     customers: [Customer!]!
-    products: [Product!]!
+    categories: [Category!]!
+    "在售商品，按 sku 键集分页：after 传上一页最后一个 sku；category 可以是一级或叶子类目编码；limit 默认 20、最多 50"
+    products(category: String, after: String, limit: Int = 20): [Product!]!
+    "商品名子串搜索（1~50 字符，% _ 按字面匹配），分页同 products"
+    searchProducts(query: String!, after: String, limit: Int = 20): [Product!]!
     product(id: ID!): Product
     "当前客户（x-customer-id）的订单"
     order(id: ID!): Order

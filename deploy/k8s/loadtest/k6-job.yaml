@@ -3,6 +3,7 @@
 #   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/loadtest | kubectl apply -f -
 #   kubectl -n simple logs -f job/k6-graphql
 #   参数改 args 中的 -e RATE / -e DURATION；重新运行前先 kubectl -n simple delete job k6-graphql
+#   真实数据集的抽样文件见下方 volume k6-hot（可选）
 # 不注入 sidecar：k6 作为“集群外客户端”的替身，直接访问网关（gateway 命名空间 PERMISSIVE，接受明文）
 # k6 镜像：grafana/k6:2.4.0（与 compose 一致）
 # 文档：k6 https://grafana.com/docs/k6/latest/  ·  Job https://kubernetes.io/docs/concepts/workloads/controllers/job/
@@ -30,8 +31,19 @@ spec:
               valueFrom: { secretKeyRef: { name: k6-loadtest, key: LOADTEST_KEY } }
           volumeMounts:
             - { name: scripts, mountPath: /scripts }
+            - { name: hot, mountPath: /scripts/data }
           resources:
             requests: { cpu: 200m, memory: 128Mi }
       volumes:
         - name: scripts
-          configMap: { name: k6-scripts }
+          # ConfigMap 的键不能含 /，用 items 把 hot.js 挂到 graphql.js 引用的 lib/hot.js
+          configMap:
+            name: k6-scripts
+            items:
+              - { key: graphql.js, path: graphql.js }
+              - { key: hot.js, path: lib/hot.js }
+        # 可选：真实数据集的热门商品 / 客户样本（scripts/seed-load.sh --target k8s 生成 loadtest/data/hot.json 后创建：
+        #   kubectl -n simple create configmap k6-hot --from-file=hot.json=loadtest/data/hot.json）。
+        #   不存在时 k6 退回固定种子（loadtest/lib/hot.js）
+        - name: hot
+          configMap: { name: k6-hot, optional: true }
