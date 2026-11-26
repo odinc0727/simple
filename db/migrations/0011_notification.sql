@@ -3,6 +3,9 @@
 -- =============================================================================
 -- 外键：notifications.customer_id → catalog.customers
 -- 唯一约束 (order_id, template)：同一订单同一模板只通知一次（业务层幂等，和 inbox 双保险）
+-- 参考：CREATE SCHEMA https://www.postgresql.org/docs/current/sql-createschema.html
+--       唯一约束 https://www.postgresql.org/docs/current/ddl-constraints.html#DDL-CONSTRAINTS-UNIQUE-CONSTRAINTS
+--       Inbox/幂等消费者模式 https://microservices.io/patterns/communication-style/idempotent-consumer.html
 -- =============================================================================
 -- 建 schema 需要数据库级 CREATE 权限，以迁移用户（超级用户）身份执行，属主仍为 app_owner
 CREATE SCHEMA IF NOT EXISTS notification_svc AUTHORIZATION app_owner;

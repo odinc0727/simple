@@ -2,6 +2,8 @@
 // simple.recommendation.v1 —— 相似商品推荐契约
 // 实现方：services/recommendation（C++26 + Apache bRPC + libpq，调用 catalog.similar_products 做 pgvector 检索）
 // 调用方：services/bff（Node.js，@grpc/grpc-js 以 gRPC 协议调用 bRPC 服务端）
+// 文档：proto3 https://protobuf.dev/programming-guides/proto3/  ·  bRPC https://brpc.apache.org/docs/
+//       契约演进规则（只增字段、不复用编号） https://protobuf.dev/programming-guides/proto3/#updating
 // =============================================================================
 syntax = "proto3";
 

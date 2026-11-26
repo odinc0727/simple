@@ -5,6 +5,8 @@
 -- 这里生成 5000 个确定性的 UUIDv7 客户：019abb01-0000-7000-8000-<12 位十六进制序号>，
 -- k6 脚本（loadtest/order.js）按同一规则随机构造 customer_id。
 -- 坐标在上海周边随机分布（ST_MakePoint(经度, 纬度)）。
+-- 参考：generate_series https://www.postgresql.org/docs/current/functions-srf.html
+--       UUIDv7 https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7
 -- =============================================================================
 SET ROLE app_owner;
 INSERT INTO catalog.customers (id, email, name, home)

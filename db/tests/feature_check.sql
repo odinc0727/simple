@@ -1,5 +1,7 @@
 -- =============================================================================
 -- 数据库特性自检（scripts/db-check.sh 调用）。任何一项失败都会因 ON_ERROR_STOP 退出非 0。
+-- 参考：uuidv7() https://www.postgresql.org/docs/current/functions-uuid.html
+--       psql 元命令（\set \echo） https://www.postgresql.org/docs/current/app-psql.html
 -- =============================================================================
 \set ON_ERROR_STOP on
 \echo '== 1. uuidv7 主键（版本号应为 7）'

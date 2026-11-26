@@ -3,6 +3,9 @@
 -- =============================================================================
 -- 这些 UUID 都是合法的 v7（第 13 位为 7，variant 位为 8~b），时间戳取 2026-11-25。
 -- 坐标：上海、北京、深圳仓（经度, 纬度，WGS84）。
+-- 参考：UUIDv7 定义 https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7
+--       PostGIS ST_MakePoint https://postgis.net/docs/ST_MakePoint.html
+--       pgvector https://github.com/pgvector/pgvector#readme
 -- =============================================================================
 SET ROLE app_owner;
 
