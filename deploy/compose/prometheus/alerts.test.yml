@@ -73,3 +73,49 @@ tests:
             exp_annotations:
               summary: "PostgreSQL 不可达（postgres_exporter pg_up=0 或 exporter 不可用）"
               runbook: docs/runbooks/alerts.md#postgresdown
+
+  # Patroni：主库消失 30s 后 firing；副本只剩 1 个流复制 2 分钟后 warning
+  - interval: 15s
+    input_series:
+      - series: 'patroni_primary{instance="pg-0:8008"}'
+        values: '1 0 0 0 0 0 0 0 0 0 0 0'
+      - series: 'patroni_primary{instance="pg-1:8008"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0'
+      - series: 'patroni_postgres_streaming{instance="pg-1:8008"}'
+        values: '1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'patroni_postgres_streaming{instance="pg-2:8008"}'
+        values: '1 0 0 0 0 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: PostgresNoPrimary
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: PostgresNoPrimary
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "PostgreSQL 集群没有主库（写入全部失败）"
+              runbook: docs/runbooks/alerts.md#postgresnoprimary
+      - eval_time: 2m30s
+        alertname: PostgresReplicasMissing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "正在流复制的副本只有 1 个（期望 2）"
+              runbook: docs/runbooks/alerts.md#postgresreplicasmissing
+
+  # Redis Cluster：任一节点报告 cluster_state=0 持续 30s → critical
+  - interval: 15s
+    input_series:
+      - series: 'redis_cluster_state{instance="redis-0"}'
+        values: '1 0 0 0 0'
+      - series: 'redis_cluster_state{instance="redis-1"}'
+        values: '1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: RedisClusterStateFail
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "Redis Cluster 状态为 fail（存在无主槽位）"
+              runbook: docs/runbooks/alerts.md#redisclusterstatefail

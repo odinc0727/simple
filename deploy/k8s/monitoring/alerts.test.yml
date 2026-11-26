@@ -172,3 +172,28 @@ tests:
             exp_annotations:
               summary: "PostgreSQL 备份超过 26 小时未成功"
               runbook: docs/runbooks/alerts.md#postgresbackuptooold
+
+  # CloudNativePG：所有实例都处于恢复模式（没有主库）30s 后 critical；同步副本数为 0 → warning
+  - interval: 15s
+    input_series:
+      - series: 'cnpg_pg_replication_in_recovery{pod="postgres-1"}'
+        values: '0 1 1 1 1 1 1 1'
+      - series: 'cnpg_pg_replication_in_recovery{pod="postgres-2"}'
+        values: '1 1 1 1 1 1 1 1'
+      - series: 'cnpg_simple_replication_sync_standbys{pod="postgres-1"}'
+        values: '1 0 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: PostgresNoPrimary
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "PostgreSQL 集群没有主库（写入全部失败）"
+              runbook: docs/runbooks/alerts.md#postgresnoprimary
+      - eval_time: 1m30s
+        alertname: PostgresNoSyncStandby
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "PostgreSQL 没有同步副本，提交不再受同步复制保护"
+              runbook: docs/runbooks/alerts.md#postgresnosyncstandby

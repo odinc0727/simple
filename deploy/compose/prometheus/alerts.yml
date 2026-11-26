@@ -232,13 +232,113 @@ groups:
           summary: "{{ $labels.schemaname }}.{{ $labels.relname }} 死元组 {{ $value }}（autovacuum 跟不上？）"
           runbook: docs/runbooks/alerts.md#postgresdeadtupleshigh
       - alert: PostgresReplicationLag
-        # 当前单实例无副本，规则不会触发；接入 CloudNativePG 等主从部署后自动生效
+        # compose：postgres_exporter 连主库，此值为 0；副本延迟看 Patroni 的 patroni_xlog_*。K8S：CNPG 各副本实例上报
         expr: max(pg_replication_lag_seconds and on() (pg_replication_is_replica == 1)) > 30
         for: 2m
         labels: { severity: warning }
         annotations:
           summary: "PostgreSQL 副本延迟 {{ $value | humanizeDuration }}"
           runbook: docs/runbooks/alerts.md#postgresreplicationlag
+
+  # ---------------------------------------------------------------------------
+  # 高可用：各集群的成员数、主节点、同步副本、故障切换（compose 与 K8S 告警名一致，表达式按各自的指标来源）
+  #   PostgreSQL：Patroni REST /metrics https://patroni.readthedocs.io/en/latest/rest_api.html#monitoring-endpoint
+  #   入口：HAProxy 内置导出器 haproxy_backend_active_servers https://docs.haproxy.org/3.4/management.html#prometheus-exporter
+  #   RabbitMQ：每个节点一个 rabbitmq_identity_info https://www.rabbitmq.com/docs/prometheus
+  #   Kafka：Kafka Exporter 的 kafka_brokers / kafka_topic_partition_in_sync_replica
+  #   Redis：redis_exporter https://github.com/oliver006/redis_exporter
+  # ---------------------------------------------------------------------------
+  - name: ha
+    rules:
+      - alert: PostgresNoPrimary
+        expr: sum(patroni_primary) < 1 or absent(patroni_primary)
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL 集群没有主库（写入全部失败）"
+          runbook: docs/runbooks/alerts.md#postgresnoprimary
+      - alert: PostgresRwEndpointMissing
+        expr: |
+          max(haproxy_backend_active_servers{proxy="postgres-rw"}) < 1
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "读写入口（postgres:5432 / postgres-rw）后面没有可用的主库"
+          runbook: docs/runbooks/alerts.md#postgresrwendpointmissing
+      - alert: PostgresReplicasMissing
+        expr: sum(patroni_postgres_streaming) < 2
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "正在流复制的副本只有 {{ $value }} 个（期望 2）"
+          runbook: docs/runbooks/alerts.md#postgresreplicasmissing
+      - alert: PostgresNoSyncStandby
+        # 同步复制退化为异步：此时主库再宕机可能丢失最近提交的事务（RPO > 0）
+        expr: sum(patroni_sync_standby) < 1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL 没有同步副本，提交不再受同步复制保护"
+          runbook: docs/runbooks/alerts.md#postgresnosyncstandby
+      - alert: PostgresFailoverOccurred
+        # 时间线（timeline）每次提升副本为主库时 +1
+        expr: max(patroni_postgres_timeline) > max(patroni_postgres_timeline offset 15m)
+        labels: { severity: info }
+        annotations:
+          summary: "PostgreSQL 在过去 15 分钟内发生了主库切换（timeline {{ $value }}）"
+          runbook: docs/runbooks/alerts.md#postgresfailoveroccurred
+      - alert: RabbitMQNodeMissing
+        expr: count(rabbitmq_identity_info) < 3
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "RabbitMQ 集群只有 {{ $value }} 个节点在线（期望 3；quorum 队列还能容忍 0 个额外故障）"
+          runbook: docs/runbooks/alerts.md#rabbitmqnodemissing
+      - alert: KafkaBrokerMissing
+        expr: max(kafka_brokers) < 3
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Kafka 只有 {{ $value }} 个 broker 在线（期望 3）"
+          runbook: docs/runbooks/alerts.md#kafkabrokermissing
+      - alert: KafkaPartitionBelowMinISR
+        # ISR < min.insync.replicas(2) 时 acks=all 的写入失败（NOT_ENOUGH_REPLICAS），relay 积压在 outbox
+        expr: min by (topic, partition) (kafka_topic_partition_in_sync_replica{topic=~"simple\\..*"}) < 2
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.topic }} 分区 {{ $labels.partition }} 的 ISR 只有 {{ $value }} 个，写入被拒绝"
+          runbook: docs/runbooks/alerts.md#kafkapartitionbelowminisr
+      - alert: RedisNodeMissing
+        expr: (count(redis_up == 1) or vector(0)) < 6
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis Cluster 在线节点少于 6 个（应用已降级为直连数据库的部分可能增多）"
+          runbook: docs/runbooks/alerts.md#redisnodemissing
+      - alert: RedisClusterStateFail
+        # 有槽位没有可用主节点 → 这些键的命令全部失败；应用侧降级到数据库，但缓存 / 限流失效
+        expr: min(redis_cluster_state) == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations:
+          summary: "Redis Cluster 状态为 fail（存在无主槽位）"
+          runbook: docs/runbooks/alerts.md#redisclusterstatefail
+      - alert: RedisReplicasMissing
+        # 3 主 3 从：任一主节点没有副本时，它再宕机就会让对应槽位不可用
+        expr: (count(redis_instance_info{role="slave"}) or vector(0)) < 3
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis 副本只有 {{ $value }} 个（期望 3）"
+          runbook: docs/runbooks/alerts.md#redisreplicasmissing
+      - alert: RedisMemoryHigh
+        expr: max by (instance) (redis_memory_used_bytes / clamp_min(redis_memory_max_bytes, 1)) > 0.9
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Redis {{ $labels.instance }} 内存使用 {{ $value | humanizePercentage }}（volatile-lru 开始淘汰）"
+          runbook: docs/runbooks/alerts.md#redismemoryhigh
 
   # ---------------------------------------------------------------------------
   # 可观测性自身：Prometheus / Alertmanager / Collector / Tempo / Loki

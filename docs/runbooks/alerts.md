@@ -116,8 +116,10 @@ Strimzi 自管证书剩余不足 21 天（正常在到期前 30 天自动续期�
 ## postgres —— PostgreSQL
 
 ### PostgresDown
-postgres_exporter 报 `pg_up=0`（数据库不可达）或 exporter 自身消失。K8S `kubectl -n simple get pod postgres-0`，compose `$C ps postgres`；
-所有服务的 `/readyz` 会同时报 postgres。
+postgres_exporter 报 `pg_up=0`（数据库不可达）或 exporter 自身消失。exporter 连的是读写入口（compose `postgres:5432` → HAProxy → 主库；
+K8S CNPG 实例自带导出器），所以单个副本宕机不会触发它，主库切换期间可能短暂触发。
+K8S `kubectl -n simple get cluster postgres` / `kubectl cnpg status postgres`，compose `docker compose exec pg-0 patronictl -c /etc/patroni/patroni.yml list`；
+所有服务的 `/readyz` 会同时报 postgres。同时看 [PostgresNoPrimary](#postgresnoprimary)。
 
 ### PostgresConnectionsHigh
 连接数 > max_connections 的 80%。`select usename, application_name, state, count(*) from pg_stat_activity group by 1,2,3 order by 4 desc`，
@@ -139,7 +141,9 @@ postgres_exporter 报 `pg_up=0`（数据库不可达）或 exporter 自身消失
 （https://www.postgresql.org/docs/current/routine-vacuuming.html ）。
 
 ### PostgresReplicationLag
-副本延迟 > 30s（当前单实例不会触发；接入 CloudNativePG 等主从后生效）。
+副本回放延迟 > 30s。K8S 由各 CNPG 副本上报；compose 的 postgres_exporter 只连主库，延迟看 Patroni 指标
+`patroni_xlog_location - patroni_xlog_replayed_location` 或 `patronictl list` 的 Lag 列。常见原因：副本 I/O 慢、主库大批量写入、长查询冲突
+（`hot_standby_feedback`）。同步副本延迟过大会拖慢主库提交。
 
 ## gateway —— APISIX（仅 K8S）
 
@@ -187,7 +191,8 @@ Deployment 被缩容到 0（服务已停止）。确认是否计划内；恢复�
 手动补一次：`kubectl -n simple create job --from=cronjob/postgres-backup backup-now`。详见 [backup-restore.md](backup-restore.md)。
 
 ### KubeJobFailed
-某个 Job 达到 backoffLimit 仍失败。`kubectl -n <ns> logs job/<name> --all-containers`；修复后删除失败的 Job（告警随之恢复）。
+某个 Job 达到 backoffLimit 仍失败（迁移 Job `migrate`、备份、k6 等）。`kubectl -n <ns> logs job/<name> --all-containers`；
+修复后删除失败的 Job（告警随之恢复），迁移 Job 删除后重新 apply。
 
 ### KubePodCrashLooping
 10 分钟内重启 ≥ 3 次。`kubectl logs <pod> -c <container> --previous` 看崩溃前日志。
@@ -201,15 +206,70 @@ Deployment 被缩容到 0（服务已停止）。确认是否计划内；恢复�
 ### KubePodNotReady
 Pod 处于 Pending / Unknown / Failed 超过 5 分钟：调度失败（资源、PVC）、镜像问题。`kubectl describe pod`。
 
-### KubeJobFailed
-Job 失败（如迁移 Job `migrate`）。`kubectl -n simple logs job/migrate`；修复后删除 Job 重新 apply。
-
 ### KubePersistentVolumeFillingUp
 PVC 剩余空间 < 10%。扩容 PVC（StorageClass 需 `allowVolumeExpansion`）或清理数据（Prometheus 缩短 retention、Loki/Tempo 保留期）。
 注：kind 的 local-path 卷不提供 kubelet 卷统计，本地不会触发，逻辑由 `alerts.test.yml` 单测覆盖。
 
 ### KubePersistentVolumeClaimNotBound
 PVC 未绑定：StorageClass 不存在或无可用 PV。`kubectl describe pvc`。
+
+## ha —— 高可用（集群成员、主节点、故障切换）
+
+各集群的拓扑、切换机制与实测切换耗时见 [ha-failover.md](ha-failover.md) 与 [docs/middleware.md](../middleware.md)。
+
+### PostgresNoPrimary
+集群里没有主库：所有写请求失败（下单 503），读请求如走主库也失败。正常的自动切换会在 30s 内完成，此告警表示切换没有发生或失败。
+compose：`docker compose exec pg-1 patronictl -c /etc/patroni/patroni.yml list` 看成员状态；etcd 是否有多数派
+（`docker compose exec etcd-0 etcdctl endpoint health --cluster`）——etcd 失去多数派时 Patroni 会主动降级主库（防脑裂）。
+K8S：`kubectl -n simple get cluster postgres -o wide`、`kubectl -n cnpg-system logs deploy/cnpg-controller-manager`。
+必要时手动提升：compose `patronictl failover --candidate pg-N --force`，K8S `kubectl cnpg promote postgres postgres-N`。
+
+### PostgresRwEndpointMissing
+读写入口后面没有主库：compose 是 HAProxy `postgres-rw` 后端没有通过 `/primary` 检查的节点（http://localhost:8404/stats），
+K8S 是 Service `postgres-rw` 没有就绪端点（`kubectl -n simple get endpointslices -l kubernetes.io/service-name=postgres-rw`）。
+通常与 PostgresNoPrimary 同时出现；如果只有它触发，检查 HAProxy 到各节点 8008 端口的连通性 / Patroni REST 鉴权。
+
+### PostgresReplicasMissing
+流复制的副本少于 2 个：还能承受的故障数减少。看哪个节点不在 streaming：`patronictl list` / `kubectl cnpg status postgres`。
+副本重建：compose `patronictl reinit simple-pg pg-N`；K8S 删除该实例的 PVC 与 Pod，CNPG 会重新克隆。
+
+### PostgresNoSyncStandby
+没有同步副本（两个副本都掉线或都落后）。我们用的是非严格同步（compose `synchronous_mode_strict: false`，
+K8S `dataDurability: preferred`）：此时主库继续接受写入但退化为异步，主库再宕机可能丢失最近提交的事务。尽快恢复副本。
+
+### PostgresFailoverOccurred
+过去 15 分钟内发生过主库切换（timeline 增加）。确认是计划内（演练 / 升级）还是故障：`patronictl history`、
+`kubectl -n simple describe cluster postgres`（Events）。检查切换窗口内的失败请求与 outbox / 消费者是否一致（[ha-failover.md](ha-failover.md#对账方法)）。
+
+### RabbitMQNodeMissing
+集群在线节点少于 3：quorum 队列（3 副本）仍可用但已不能再承受节点故障。
+`docker compose exec rabbitmq-0 rabbitmqctl cluster_status` / `kubectl -n simple exec rabbitmq-server-0 -- rabbitmqctl cluster_status`；
+重启的节点会自动重新加入；`rabbitmq-queues check_if_node_is_quorum_critical` 可判断某节点能否安全下线。
+
+### KafkaBrokerMissing
+Kafka 在线 broker 少于 3：RF=3、min.insync=2 的主题仍可读写，再坏一个就写不进去。compose `docker compose ps kafka-1 kafka-2 kafka-3`，
+K8S `kubectl -n kafka get pods -l strimzi.io/cluster=simple`。
+
+### KafkaPartitionBelowMinISR
+分区 ISR 少于 min.insync.replicas（2）：acks=all 的写入返回 NOT_ENOUGH_REPLICAS，order 的 Kafka relay 把事件留在 outbox
+（`kafka_published_at IS NULL`）稍后重试，不丢数据；恢复 broker 后自动追平。见 [OutboxKafkaBacklog](#outboxkafkabacklog)。
+
+### RedisNodeMissing
+Redis Cluster 在线节点少于 6。单个节点宕机：若是主节点，其副本在 cluster-node-timeout（5s）后被提升，期间该分片的键请求失败，
+order / bff 自动降级为直接查数据库（`order_idempotency_cache_total{result="error"|"bypass"}`、`bff_cache_total`）。
+节点恢复后以副本身份重新加入。`redis-cli -a … cluster nodes` 查看。
+
+### RedisClusterStateFail
+集群状态 fail：存在没有可用主节点的槽位（同一分片的主和从都宕机，或多数主节点失联）。应用已降级（缓存 / 幂等快速路径失效，
+K8S APISIX 限流 `allow_degradation: true` 放行），业务不失败但数据库负载上升。恢复节点；如节点数据丢失需
+`redis-cli --cluster fix` 重新分配槽位（https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/ ）。
+
+### RedisReplicasMissing
+副本少于 3：某个主分片没有副本，它再宕机就会进入 RedisClusterStateFail。被提升的旧副本重新加入后会成为副本，通常自愈。
+
+### RedisMemoryHigh
+节点内存 > maxmemory 的 90%：`volatile-lru` 开始淘汰带 TTL 的键（缓存命中率下降，不影响正确性）。确认没有不带 TTL 的大键
+（`redis-cli --bigkeys`），必要时调大 maxmemory / 容器内存。
 
 ## observability —— 监控自身
 
