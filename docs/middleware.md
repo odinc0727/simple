@@ -36,6 +36,17 @@
 
 PostgreSQL 备份：`scripts/pg-backup.sh backup|restore-check`，见 [runbooks/backup-restore.md](runbooks/backup-restore.md)。
 
+## 依赖重启 / 重建后的自愈（本轮回归中发现并修复）
+
+| 现象（修复前，实测） | 原因 | 修复 | 修复后验证（2026-11-26 UTC） |
+| --- | --- | --- | --- |
+| PostgreSQL 重启后第一次支付回调返回 503，K8S GraphQL smoke 失败一次 | payment-adapter 每线程长连接已被对端关闭，`PQstatus` 要到下一次使用失败才变为 `CONNECTION_BAD` | 连接丢失时重连并重试一次（`record_payment` 按渠道流水号幂等） | compose `restart postgres` 后 `scripts/smoke.sh` 一次通过（01:44:47）；K8S 删除 `postgres-0` 后 smoke-graphql 一次通过（01:45:58） |
+| 同上，payment outbox 1 条事件一直 pending，订单停在 created | relay 线程阻塞在 `PQconnectdb`：数据库容器换 IP，libpq 默认无连接超时 | `pg_connect()`：`connect_timeout=5` + TCP keepalive（`PQconnectdbParams`） | 同上，支付事件正常投递、订单 paid |
+| 推荐接口在 PostgreSQL 重启后返回 500（每条池连接失败一次） | recommendation 连接池同样问题 | 连接超时 / keepalive + 失败时 `PQreset` 并重试一次只读查询；新指标 `recommendation_pg_reconnects_total` | 重启后 5 次请求全部 200，重连计数 1 |
+| compose 中 bff 重建后前端 `/graphql` 持续 502 | nginx 只在启动时解析 `bff` 一次，仍连旧 IP | upstream `server … resolve` + `resolver`（来自容器 resolv.conf；K8S 用全限定名） | 强制重建 bff 后浏览器 e2e 通过（compose 与 K8S） |
+
+Go（pgxpool 定期健康检查）、Node（pg Pool 丢弃出错连接）与 Python 服务在同样的重启下无需改动，smoke 全部通过。
+
 ## 已知缺口（有意保留或受环境限制）
 
 - **单实例**：PostgreSQL、RabbitMQ、Kafka、APISIX 在演示环境都是单副本，PDB 对它们没有意义（`minAvailable: 1` 会阻塞节点排空）。
