@@ -2,7 +2,7 @@
 # =============================================================================
 # 压测前给热卖商品补货（db/seed/restock-hot.sql），原因见该文件头部注释。
 #   用法：scripts/seed-restock.sh [--target compose|k8s] [--min 5000]
-# 每次多轮压测前执行一次即可；可重复执行（已满足的库存行不会改动）。
+# 每次多轮压测前执行一次即可；可重复执行（已满足的库存行不会改动）。之后重新导出 loadtest/data/hot.json。
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
@@ -28,3 +28,7 @@ case "$target" in
 esac
 psql_ -At -v min="$min" < db/seed/restock-hot.sql >/dev/null
 psql_ -At -c "SELECT 'restocked stock rows: ' || affected FROM ops.jobs WHERE job_name = 'inventory.restock' ORDER BY started_at DESC LIMIT 1" </dev/null
+# export-hot.sql 只收“可售 >= 500”的商品；补货后热卖前 3000 都满足，重新导出让 k6 覆盖完整的热卖分布
+mkdir -p loadtest/data
+psql_ -At < db/seed/export-hot.sql > loadtest/data/hot.json
+python3 tools/seed/hot_keywords.py loadtest/data/hot.json

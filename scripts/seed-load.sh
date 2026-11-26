@@ -7,6 +7,7 @@
 # 产物：
 #   /tmp/simple-seed-<scale>-<end>/   生成的 COPY 文件（medium 约 2 GB，可删；不入库）
 #   loadtest/data/hot.json             压测用的热门商品 / 客户样本（k6 读取；.gitignore 已排除）
+# 多轮 300/s 压测前再执行 scripts/seed-restock.sh（大促备货，并按补货后的库存重新导出 hot.json）
 # 文档：COPY https://www.postgresql.org/docs/19/sql-copy.html
 #       大批量导入建议 https://www.postgresql.org/docs/19/populate.html
 #       session_replication_role（导入时跳过触发器与外键检查，导入后由 db/seed/verify.sql 全量校验）
@@ -117,21 +118,7 @@ vac_s=$((SECONDS - t))
 step "export loadtest/data/hot.json (k6 hot products / customers)"
 mkdir -p loadtest/data
 psql_ -At < db/seed/export-hot.sql > loadtest/data/hot.json
-python3 - loadtest/data/hot.json <<'PY'
-import json, sys
-sys.path.insert(0, "tools/seed")
-from catalog_data import LEAVES
-p = sys.argv[1]
-d = json.load(open(p))
-words = set()
-for meta in LEAVES.values():
-    for it in meta["items"]:
-        words.add(it)
-        words.add(it[-2:])
-d["keywords"] = sorted(words)
-json.dump(d, open(p, "w"), ensure_ascii=False)
-print({k: len(v) for k, v in d.items()})
-PY
+python3 tools/seed/hot_keywords.py loadtest/data/hot.json
 
 psql_ -c "SELECT ops.record_job('seed.load', 'succeeded', now() - make_interval(secs => $((SECONDS - t_all))), \
   (SELECT count(*)::int FROM order_svc.orders), 'scale=$scale end=$end generate=${gen_s}s copy=${copy_s}s verify=${verify_s}s vacuum=${vac_s}s')" </dev/null >/dev/null
