@@ -48,6 +48,22 @@ struct config g_cfg;
 
 constexpr size_t MAX_BODY = 64 * 1'024;   /* 回调报文上限 64 KiB，防止内存耗尽 */
 
+/* ---------------------------------------------------------------------------
+ * pg_connect：PQconnectdbParams + expand_dbname，DATABASE_URL 中的参数保留，额外指定：
+ *   connect_timeout=5     —— 不设时 libpq 无限等待：数据库容器重建换了 IP 时，连到旧地址的 SYN 无人应答，
+ *                            relay 线程曾因此永久阻塞在 PQconnectdb（实测，2026-11-26）
+ *   keepalives_idle/interval/count —— 对端消失（节点 / sidecar 故障）时数十秒内发现死连接
+ *   https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PARAMKEYWORDS
+ *   https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PQCONNECTDBPARAMS
+ * 后面的关键字覆盖 dbname 展开出的同名参数，因此 URL 里写了 connect_timeout 也以这里为准。
+ * ------------------------------------------------------------------------- */
+PGconn *pg_connect(void) {
+    const char *const keys[] = {"dbname", "connect_timeout", "keepalives", "keepalives_idle",
+                                "keepalives_interval", "keepalives_count", nullptr};
+    const char *const vals[] = {g_cfg.database_url, "5", "1", "30", "10", "3", nullptr};
+    return PQconnectdbParams(keys, vals, 1);
+}
+
 const char *env_or(const char *key, const char *def) {
     const char *v = getenv(key);
     return (v != nullptr && *v != '\0') ? v : def;
@@ -85,7 +101,7 @@ static thread_local PGconn *tl_conn = nullptr;
         if (PQstatus(tl_conn) == CONNECTION_OK) return tl_conn;
         PQfinish(tl_conn);
     }
-    tl_conn = PQconnectdb(g_cfg.database_url);
+    tl_conn = pg_connect();
     if (PQstatus(tl_conn) != CONNECTION_OK) {
         log_json("ERROR", "postgres connect failed", "\"err\":\"%s\"", "see server log");
     }
@@ -217,10 +233,20 @@ static enum MHD_Result handle_callback(struct MHD_Connection *c, const struct re
     char *raw = strndup(rb->data, rb->len);
     const char *params[6] = {order_id, amount, status, txn, raw, headers};
 
+    static const char sql[] =
+        "SELECT payment_id::text, created FROM payment_svc.record_payment($1::uuid, $2::bigint, $3, $4, $5::jsonb, $6::jsonb)";
     PGconn *conn = db();
-    PGresult *res = PQexecParams(conn,
-        "SELECT payment_id::text, created FROM payment_svc.record_payment($1::uuid, $2::bigint, $3, $4, $5::jsonb, $6::jsonb)",
-        6, nullptr, params, nullptr, nullptr, 0);
+    PGresult *res = PQexecParams(conn, sql, 6, nullptr, params, nullptr, nullptr, 0);
+    /* 长连接可能已被对端关闭（数据库重启、网格 sidecar 重建、空闲超时）：PQstatus 只在下一次使用时才变为
+     * CONNECTION_BAD。此时没有 SQLSTATE，语句也没有执行到服务器，重连后重试一次是安全的
+     * （record_payment 以 provider_txn_id 幂等，即使上一次实际已提交也只会返回 created=false）。
+     *   https://www.postgresql.org/docs/current/libpq-status.html#LIBPQ-PQSTATUS */
+    if (PQresultStatus(res) != PGRES_TUPLES_OK && PQstatus(conn) == CONNECTION_BAD) {
+        log_json("WARN", "postgres connection lost, reconnecting", "\"err\":\"%s\"", "connection bad");
+        PQclear(res);
+        conn = db();
+        res = PQexecParams(conn, sql, 6, nullptr, params, nullptr, nullptr, 0);
+    }
     free(raw);
 
     enum MHD_Result ret;

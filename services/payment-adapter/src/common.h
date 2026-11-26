@@ -48,6 +48,10 @@ extern struct config g_cfg;
 /* relay.c：outbox → RabbitMQ 投递线程入口 */
 void *relay_main(void *arg);
 
+/* 连接 PostgreSQL：在 DATABASE_URL 之上强制连接超时与 TCP keepalive（见 main.c pg_connect 注释） */
+typedef struct pg_conn PGconn;
+[[nodiscard]] PGconn *pg_connect(void);
+
 /* 工具：读取环境变量，空则返回默认值 */
 [[nodiscard]] const char *env_or(const char *key, const char *def);
 

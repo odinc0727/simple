@@ -214,7 +214,7 @@ void *relay_main(void *arg) {
     while (!atomic_load(&g_stopping)) {
         if (db == nullptr || PQstatus(db) != CONNECTION_OK) {
             if (db != nullptr) PQfinish(db);
-            db = PQconnectdb(g_cfg.database_url);
+            db = pg_connect();
             atomic_store(&g_metrics.relay_db_connected, PQstatus(db) == CONNECTION_OK);
         }
         if (conn == nullptr) {
