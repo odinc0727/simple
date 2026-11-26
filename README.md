@@ -9,6 +9,7 @@ Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Gr
 - 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测、告警处置与演练、备份恢复）
 - Kubernetes 部署（kind + Istio + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
 - 中间件完善度清单（指标 / 健康检查 / 资源限制 / PDB / 持久化 / 看板 / 告警 / 备份）：[docs/middleware.md](docs/middleware.md)
+- 数据库慢查询 / 索引排查（pg_stat_statements、auto_explain、前后对比）：[docs/db-performance.md](docs/db-performance.md)
 - gRPC / bRPC 契约与代码生成：[proto/README.md](proto/README.md)
 - Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
 - 密钥治理（本地生成、K8S Secret、生产 External Secrets / Vault）：[docs/secrets.md](docs/secrets.md)

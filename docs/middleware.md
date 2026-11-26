@@ -14,6 +14,8 @@ compose 与 K8S（kind，1 控制面 + 3 worker）列均为 2026-11-26（Asia/Sh
 - **K8S**：CloudNativePG 1.30.2，Cluster `postgres`，3 实例，同样“任意 1 个同步副本、`dataDurability: preferred`”（对应非严格同步）。应用连 `postgres-rw`（读写）/ `postgres-ro`（recommendation 的只读查询）。
   选 CNPG 而不是自建 StatefulSet + Patroni，是因为官方 Operator 负责选主、服务端点、PDB、滚动更新与指标，避免在 kind 里再运一套 etcd。例外：CNPG 1.30.2 官方支持矩阵是 PG 15–18，本仓库继续用 PG 19 镜像（见 [VERSIONS.md](VERSIONS.md)）。2026-11-26 已在 kind 上实测：初始化、3 实例流复制（`sync_state=quorum`）、故障切换（19.8s）均成功。
 
+- **查询观测**：compose 与 K8S 均常驻开启 `pg_stat_statements`（`track=all`）与 `auto_explain`（200ms、10% 采样，带 ANALYZE/BUFFERS），以及 `track_io_timing`。2026-11-26 用它做了一轮“没走索引 / 有损耗查询”排查，问题、修复与前后对比见 [db-performance.md](db-performance.md)。
+
 ### Redis
 
 6 节点 Redis Cluster（3 主 3 从），不用 Sentinel。理由：本仓库的用量是缓存与幂等键，需要分片余量；order（go-redis ClusterClient）、bff（ioredis Cluster）、APISIX `limit-count`（`policy: redis-cluster`）都原生支持 Cluster；Sentinel 只做主从故障转移、不能分片。`cluster-node-timeout 5000`，K8S 用拓扑约束尽量让每个主与其从不在同一 worker。
