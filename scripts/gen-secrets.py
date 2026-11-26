@@ -57,6 +57,7 @@ RABBIT_USERS = ROOT / "deploy" / "compose" / "rabbitmq" / "users.local.json"
 DB_ROLES = (
     "order_svc", "inventory_svc", "pricing_svc", "notification_svc", "bff_reader",
     "analyst_ro", "payment_svc", "recommendation_svc", "analytics_svc",
+    "postgres_exporter",  # 0015：监控专用角色（pg_monitor）
 )
 
 
