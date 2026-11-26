@@ -16,4 +16,6 @@ configMapGenerator:
   - name: grafana-dashboard-provider
     files: [simple.yml=../../compose/grafana/provisioning/dashboards/simple.yml]
   - name: grafana-dashboards
-    files: [overview.json=../../compose/grafana/dashboards/overview.json]
+    files:
+      - overview.json=../../compose/grafana/dashboards/overview.json
+      - middleware.json=../../compose/grafana/dashboards/middleware.json

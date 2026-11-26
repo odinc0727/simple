@@ -7,3 +7,13 @@ datasources:
     access: proxy
     url: http://prometheus:9090
     isDefault: true
+  # Alertmanager 数据源：在 Grafana “Alerting → Alert rules / Silences” 中查看当前告警与静默
+  #   https://grafana.com/docs/grafana/latest/datasources/alertmanager/
+  - name: Alertmanager
+    uid: alertmanager
+    type: alertmanager
+    access: proxy
+    url: http://alertmanager:9093
+    jsonData:
+      implementation: prometheus
+      handleGrafanaManagedAlerts: false
