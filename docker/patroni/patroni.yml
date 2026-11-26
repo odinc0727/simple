@@ -14,10 +14,15 @@ etcd3:
 
 bootstrap:
   dcs:
-    # 主库租约 20s：主库失联超过 ttl 后由副本竞选。约束 ttl ≥ loop_wait + 2 × retry_timeout
+    # 主库租约 12s：主库失联超过 ttl 后由副本竞选。约束 ttl ≥ loop_wait + 2 × retry_timeout（2 + 2×5 = 12）
     #   https://patroni.readthedocs.io/en/latest/dynamic_configuration.html
-    ttl: 20
-    loop_wait: 5
+    #   默认值是 30 / 10 / 10（故障转移约 30s）。本仓库用 12 / 2 / 5（约束下的下限）。
+    #   实测（2026-11-26，UTC+8）：ttl=20 / loop_wait=5 时写入中断 18.7–19.8s；改成 12 / 2 后再演练为 22.3s，并未缩短。
+    #     日志里副本在主库被 SIGKILL 后约 19s 才拿到会话锁（与旧 ttl 接近），RTO 看来不只取决于这两项，故保留下限以便新集群起步，
+    #     不以 12s 作为对外承诺。代价：etcd / 网络抖动超过 retry_timeout（5s）时主库会主动降级，生产按网络质量放宽。
+    #   bootstrap.dcs 只在集群首次初始化时写入 etcd；已有集群用 `patronictl edit-config --set ttl=12 ...` 修改（见 docs/middleware.md）
+    ttl: 12
+    loop_wait: 2
     retry_timeout: 5
     maximum_lag_on_failover: 1048576       # 落后超过 1MB 的副本不参与竞选
     # 同步复制：主库提交等待 1 个同步副本确认；故障转移只提升同步副本 → 已提交事务不丢（RPO=0）。
