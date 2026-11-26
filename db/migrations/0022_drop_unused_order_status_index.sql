@@ -1,0 +1,24 @@
+-- =============================================================================
+-- 0022 删除从未被使用的 orders_status_created_idx
+-- =============================================================================
+-- 0005 为“运营按状态 + 时间查询”预建了 order_svc.orders (status, created_at)，但仓库里没有任何查询用到它：
+--   - 代码检索（services/、scripts/、db/、docs/runbooks/）：没有按 orders.status 过滤/排序的语句；
+--     报表物化视图 report.mv_daily_sales 用的是 status <> 'cancelled'，B-tree 帮不上忙。
+--   - pg_stat_user_indexes：stats 重置后经过 k6 order.js 300/s × 120s + graphql.js 100/s + 运维轮询，
+--     idx_scan = 0；同一窗口内 orders 有 37,118 次插入，每次都要维护这条索引（4.3 万行时 1.2 MB）。
+-- 收益只算“少维护一条索引”：每次插入、每次状态 UPDATE 都少写一条索引项、少占 1.2 MB+ 的缓存。
+-- 注意（已实测，不夸大）：删除后状态 UPDATE 理论上满足 HOT 条件，但 orders 是 fillfactor=100 的追加写表，
+-- 页内没有空余空间，在事务内对 2,000 行做 created→paid 并回滚测得 n_tup_hot_upd 有无此索引都是 0，
+-- 所以本迁移不声称 HOT 收益；若以后要 HOT，需要单独评估 ALTER TABLE ... SET (fillfactor = 90)。
+--
+-- 以后真要按状态做运营查询，按实际查询形状建部分索引更合适，例如：
+--   CREATE INDEX CONCURRENTLY orders_created_pending_idx ON order_svc.orders (created_at) WHERE status = 'created';
+--
+-- 文档：
+--   索引使用统计  https://www.postgresql.org/docs/19/monitoring-stats.html#MONITORING-PG-STAT-ALL-INDEXES-VIEW
+--   HOT 更新      https://www.postgresql.org/docs/19/storage-hot.html
+--   DROP INDEX    https://www.postgresql.org/docs/19/sql-dropindex.html
+-- 生产环境可先手工 DROP INDEX CONCURRENTLY（不阻塞读写），本迁移的 IF EXISTS 会跳过。
+-- =============================================================================
+SET ROLE app_owner;
+DROP INDEX IF EXISTS order_svc.orders_status_created_idx;
