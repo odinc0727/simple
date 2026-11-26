@@ -111,9 +111,17 @@ export const resolvers = {
       const customerId = requireCustomer(ctx);
       const rows = await withCustomer(customerId, (c) =>
         c.query<{ id: string; status: string; total_cents: string; item_count: string; created_at: Date }>(
-          // v_order_summary 是 security_invoker 视图 → orders 的 RLS 生效，只返回当前客户的订单
-          `SELECT id, status, total_cents, item_count, created_at FROM order_svc.v_order_summary
-            ORDER BY created_at DESC LIMIT $1`, [Math.min(Math.max(limit, 1), 50)]));
+          // 先取“最近 N 单”，再按单聚合明细件数：orders 的 RLS（orders_bff_own）把范围限定在当前客户，
+          // (customer_id, created_at DESC) 索引直接给出顺序，LIMIT 读够 N 条就停。
+          // 不再用 v_order_summary：它先 GROUP BY 客户的全部订单再排序取前 N，成本随该客户历史订单数线性增长
+          // （前后对比见 docs/db-performance.md）。
+          // LATERAL：https://www.postgresql.org/docs/19/queries-table-expressions.html#QUERIES-LATERAL
+          `SELECT o.id, o.status, o.total_cents, coalesce(i.item_count, 0) AS item_count, o.created_at
+             FROM order_svc.orders o
+             LEFT JOIN LATERAL (SELECT sum(quantity) AS item_count
+                                  FROM order_svc.order_items WHERE order_id = o.id) i ON true
+            ORDER BY o.created_at DESC
+            LIMIT $1`, [Math.min(Math.max(limit, 1), 50)]));
       return rows.rows.map((r) => ({
         id: r.id, status: r.status, totalCents: Number(r.total_cents),
         itemCount: Number(r.item_count), createdAt: r.created_at.toISOString(),
@@ -130,11 +138,11 @@ export const resolvers = {
       return {
         outbox: outbox.map((r) => ({
           source: r.source, status: r.status, messages: n(r.messages), maxAttempts: n(r.max_attempts),
-          oldestAgeSeconds: n(r.oldest_age_seconds),
+          oldestAgeSeconds: n(r.oldest_age_seconds), estimated: r.is_estimate === true,
         })),
         inbox: inbox.map((r) => ({
           consumer: r.consumer, eventType: r.event_type, total: n(r.total), last5m: n(r.last_5m),
-          lastReceivedAt: iso(r.last_received_at),
+          lastReceivedAt: iso(r.last_received_at), estimated: r.is_estimate === true,
         })),
         jobs: jobs.map((r) => ({
           jobName: r.job_name, status: r.status, startedAt: iso(r.started_at), finishedAt: iso(r.finished_at),

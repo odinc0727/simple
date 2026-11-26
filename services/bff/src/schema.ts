@@ -72,16 +72,21 @@ export const typeDefs = /* GraphQL */ `
   type OutboxStatus {
     source: String!
     status: String!
+    "estimated 为 true 时是按表统计信息估算的行数（published 行，见 db/migrations/0020）"
     messages: Int!
-    maxAttempts: Int!
+    "仅 pending / dead 有值；published 需要全表扫描才能得到，返回 null"
+    maxAttempts: Int
     oldestAgeSeconds: Int
+    estimated: Boolean!
   }
   type InboxStatus {
     consumer: String!
     eventType: String!
+    "estimated 为 true 时是按表统计信息估算的累计条数；last5m / lastReceivedAt 始终精确"
     total: Int!
     last5m: Int!
     lastReceivedAt: String
+    estimated: Boolean!
   }
   type JobStatus {
     jobName: String!

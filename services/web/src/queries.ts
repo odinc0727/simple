@@ -41,8 +41,8 @@ export const MY_ORDERS = gql`
 export const TASK_STATUS = gql`
   query TaskStatus {
     taskStatus {
-      outbox { source status messages maxAttempts oldestAgeSeconds }
-      inbox { consumer eventType total last5m lastReceivedAt }
+      outbox { source status messages maxAttempts oldestAgeSeconds estimated }
+      inbox { consumer eventType total last5m lastReceivedAt estimated }
       jobs { jobName status finishedAt affected detail }
     }
   }

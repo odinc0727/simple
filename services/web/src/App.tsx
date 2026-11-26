@@ -22,8 +22,8 @@ interface Order {
 }
 interface OrderSummary { id: string; status: string; totalCents: number; itemCount: number; createdAt: string }
 interface TaskStatus {
-  outbox: { source: string; status: string; messages: number; maxAttempts: number; oldestAgeSeconds: number | null }[];
-  inbox: { consumer: string; eventType: string; total: number; last5m: number; lastReceivedAt: string | null }[];
+  outbox: { source: string; status: string; messages: number; maxAttempts: number | null; oldestAgeSeconds: number | null; estimated: boolean }[];
+  inbox: { consumer: string; eventType: string; total: number; last5m: number; lastReceivedAt: string | null; estimated: boolean }[];
   jobs: { jobName: string; status: string; finishedAt: string | null; affected: number | null; detail: string | null }[];
 }
 
@@ -203,12 +203,12 @@ function Tasks() {
       <h2>异步任务状态</h2>
       <h3>Outbox</h3>
       <table><tbody>{t?.outbox.map((r) => (
-        <tr key={r.source + r.status}><td>{r.source}</td><td>{r.status}</td><td>{r.messages}</td>
-          <td className="muted">最大重试 {r.maxAttempts}{r.status === 'pending' && r.oldestAgeSeconds != null && `，积压最老 ${r.oldestAgeSeconds}s`}</td></tr>
+        <tr key={r.source + r.status}><td>{r.source}</td><td>{r.status}</td><td>{r.estimated ? `≈${r.messages}` : r.messages}</td>
+          <td className="muted">{r.maxAttempts != null && `最大重试 ${r.maxAttempts}`}{r.status === 'pending' && r.oldestAgeSeconds != null && `，积压最老 ${r.oldestAgeSeconds}s`}</td></tr>
       ))}</tbody></table>
       <h3>Inbox（消费去重）</h3>
       <table><tbody>{t?.inbox.map((r) => (
-        <tr key={r.consumer + r.eventType}><td>{r.consumer}</td><td>{r.eventType}</td><td>{r.total}</td><td className="muted">5 分钟内 {r.last5m}</td></tr>
+        <tr key={r.consumer + r.eventType}><td>{r.consumer}</td><td>{r.eventType}</td><td>{r.estimated ? `≈${r.total}` : r.total}</td><td className="muted">5 分钟内 {r.last5m}</td></tr>
       ))}</tbody></table>
       <h3>定时任务</h3>
       <table><tbody>{t?.jobs.map((r) => (
