@@ -4,5 +4,11 @@
 **/node_modules
 **/dist
 **/_build
+**/__pycache__
+.ruff_cache
 diagnostics/out
 loadtest/results
+loadtest/data
+backups
+**/.env
+**/.env.*

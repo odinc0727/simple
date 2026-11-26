@@ -24,6 +24,9 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+# Ruff 是 Python lint（见 ruff.toml、scripts/ci/lint.sh），不是 Rust 工程。
+# 缓存在 .ruff_cache/；Ruff 自己也会在该目录写一份 .gitignore，这里显式忽略以免打包时带上。
+.ruff_cache/
 
 # ---- Node.js / 前端 ----
 node_modules/
