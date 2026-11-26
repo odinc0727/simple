@@ -90,10 +90,24 @@ class K8s:
 
     def kill(self, pod: str) -> None:
         self.kill_ts[pod] = time.time()
+        # Redis 的 PVC 是 local-path，绑定在原 worker 上。只删除 Pod 时 StatefulSet 会在同一节点几秒内拉起原主，
+        #   往往快过 cluster-node-timeout（5s），副本来不及提升（演练会出现 switchover=None）。
+        #   先 cordon 该 worker，替换 Pod 会一直 Pending，直到 restore 时 uncordon。其它已在跑的 Pod 不受影响。
+        #   https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/#taint-based-evictions 之外的主动 cordon：
+        #   https://kubernetes.io/docs/concepts/architecture/nodes/#manual-node-administration
+        if pod.startswith("redis-"):
+            node = self.kc("get", "pod", pod, "-o", "jsonpath={.spec.nodeName}", check=False).strip()
+            self._cordoned = node
+            if node:
+                run([*self.k, "cordon", node], check=False)
         self.kc("delete", "pod", pod, "--grace-period=0", "--force", ns=self._ns(pod), check=False)
 
     def restore(self, pod: str) -> None:
-        """控制器会自动重建同名 Pod，这里什么都不做。"""
+        """控制器会自动重建同名 Pod；若 kill 时 cordon 过节点，这里 uncordon 让它重新调度。"""
+        node = getattr(self, "_cordoned", None)
+        if node:
+            run([*self.k, "uncordon", node], check=False)
+            self._cordoned = None
 
     def wait_healthy(self, pod: str, timeout: float = 300) -> float:
         t0 = time.time()

@@ -315,7 +315,7 @@ def drill(env, target: str, rate: int, duration: int, kill_at: int, restore_afte
             recovered = time.time() - kill_ts
             break
         time.sleep(0.5)
-    log(f"[{target}] component switchover: {recovered and round(recovered, 1)}s")
+    log(f"[{target}] component switchover: {round(recovered, 1) if recovered else None} s")
     new_leader = env.pg_leader() if target == "pg" else None
 
     # 恢复被杀节点
