@@ -47,7 +47,7 @@ live now : 2535|2541|5|15
    - K8S：`kubectl -n simple scale deploy order inventory payment-adapter notification analytics promotion pricing risk recommendation bff --replicas=0`
    - compose：`docker compose -f deploy/compose/compose.yaml stop order inventory payment-adapter notification analytics promotion pricing risk recommendation bff`
 2. 先用“恢复演练”确认要用的备份能完整恢复。
-3. 改名保留现库（便于回退），新建空库并恢复（以 K8S 为例，在 `postgres-0` 中执行；备份文件先 `kubectl cp` 进去）：
+3. 改名保留现库（便于回退），新建空库并恢复（K8S 在 CNPG 当前主库 Pod 中执行：`kubectl -n simple get cluster postgres -o jsonpath={.status.currentPrimary}`，备份文件先 `kubectl cp` 进去；compose 在 Patroni 主库中执行：`ROOT=. source scripts/lib/compose-ha.sh; pg_leader`。恢复写入主库后由流复制同步到副本）：
    ```sh
    psql -U postgres -c "ALTER DATABASE simple RENAME TO simple_before_restore"
    createdb -U postgres simple

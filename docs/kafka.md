@@ -161,10 +161,10 @@ analytics:process order.paid[kafka] <- order:publish order.paid[kafka] <- order:
 
 ```console
 # 主题 / 消费组
-docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic simple.order-events
-docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group analytics
+docker compose exec kafka-1 /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic simple.order-events
+docker compose exec kafka-1 /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group analytics
 # 看几条消息（含头）
-docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+docker compose exec kafka-1 /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
   --topic simple.order-events --from-beginning --max-messages 3 --formatter-property print.key=true --formatter-property print.headers=true
 # 实测输出（头 / key / value）：
 # event-type:order.created,message-id:01a213d5-5569-…,created-at-ms:1795629077865,content-type:application/json,

@@ -69,16 +69,61 @@ scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/grap
 | recommendation | C++26 / bRPC | 8004 | 相似商品（pgvector HNSW 余弦距离） |
 | payment-adapter | C23 | 8085→8080 | 支付回调 `POST /v1/payments/callback`（HMAC 验签、幂等）+ outbox relay → RabbitMQ |
 | analytics | Go 1.27 | 8086→8080 | Kafka 消费组：订单事件按天聚合（`analytics_svc`），event_id 去重 |
-| kafka | Kafka 4.4.0（KRaft） | 29092（box 调试） | 主题 `simple.order-events`（6 分区，key=订单 id）；order 的 Kafka relay 从 outbox 投递 |
+| kafka-1/2/3 | Kafka 4.4.0（KRaft，3 broker，RF=3 / min.insync=2） | 29092 / 29093 / 29094（box 调试） | 主题 `simple.order-events`（6 分区，key=订单 id）；order 的 Kafka relay 从 outbox 投递 |
 | bff | Node.js 26 / TypeScript 7 | 4000 | GraphQL（graphql-yoga），`x-customer-id` 身份 + RLS，推荐失败降级为空列表 |
 | web | React 19 / Vite 8（nginx） | 8088→8080 | 下单、订单时间线、任务状态（outbox/inbox） |
 | otel-collector / tempo / loki / grafana | — | 4317·4318 / 3200 / 3100 / 3000 | `obs` profile：链路、日志、看板 |
-| postgres | PostgreSQL 19 | 5432 | 超级用户 `postgres`，密码 `POSTGRES_PASSWORD`；各服务角色密码 `DB_PASSWORD_<ROLE>`（均在 `deploy/compose/.env`） |
-| rabbitmq | RabbitMQ 4.4 | 5672、15672（管理界面）、15692（指标） | 用户 `simple`，密码 `RABBITMQ_PASSWORD`（`deploy/compose/.env`） |
+| postgres（经 HAProxy） | PostgreSQL 19 ×3（Patroni 4.1.5 + etcd v3.7.4） | 5432 主库、5433 只读副本 | 超级用户 `postgres`，密码 `POSTGRES_PASSWORD`；各服务角色密码 `DB_PASSWORD_<ROLE>`（均在 `deploy/compose/.env`）。应用连别名 `postgres:5432`，由 HAProxy 探活打到当前主库 |
+| rabbitmq（经 HAProxy） | RabbitMQ 4.4.1 ×3（quorum 队列） | 5672、15672（管理界面） | 用户 `simple`，密码 `RABBITMQ_PASSWORD`（`deploy/compose/.env`）。节点指标仍在各容器 :15692 |
+| redis-0..5 | Redis 8.12.0 Cluster（3 主 3 从） | 不映射到宿主机 | 密码 `REDIS_PASSWORD`。order 幂等键缓存、bff 商品缓存；不可用时回落数据库（[docs/middleware.md](docs/middleware.md)） |
+| haproxy | HAProxy 3.4.8 | 8404（`/stats`、`/metrics`） | 也映射 5432 / 5433 / 5672 / 15672（见上） |
 | prometheus | Prometheus 3.16 | 9090 | 告警规则 `deploy/compose/prometheus/alerts.yml`（与 K8S 同源，`scripts/ci/check-alerts.sh` 校验） |
 | alertmanager | Alertmanager 0.35.1 | 9093 | 分组 / 抑制 / 恢复通知 → alert-sink |
 | alert-sink | Python 3.15（标准库） | 9096→8080 | 本地 webhook 接收器：`curl localhost:9096/alerts` 查看收到的告警通知（[tools/alert-sink](tools/alert-sink/alert_sink.py)） |
 | postgres-exporter / kafka-exporter | — | 9187 / 9308（仅容器网络） | PG（最小权限角色 `postgres_exporter`，`pg_monitor`）与 Kafka 消费组 lag 指标 |
+
+## 架构（compose 数据层集群）
+
+```mermaid
+flowchart LR
+  subgraph apps [应用]
+    order
+    bff
+    others[其它服务]
+  end
+  haproxy["HAProxy<br/>postgres / rabbitmq 别名"]
+  subgraph pg [PostgreSQL Patroni]
+    pg0[pg-0]
+    pg1[pg-1]
+    pg2[pg-2]
+  end
+  etcd[etcd-0/1/2]
+  subgraph rmq [RabbitMQ]
+    r0[rabbitmq-0]
+    r1[rabbitmq-1]
+    r2[rabbitmq-2]
+  end
+  subgraph rds [Redis Cluster]
+    redis
+  end
+  subgraph kf [Kafka KRaft]
+    k1[kafka-1]
+    k2[kafka-2]
+    k3[kafka-3]
+  end
+  order --> haproxy
+  bff --> haproxy
+  others --> haproxy
+  haproxy -->|"5432 /primary"| pg
+  haproxy -->|"5433 /replica"| pg
+  haproxy -->|5672 leastconn| rmq
+  pg --- etcd
+  order -->|REDIS_ADDRS 多种子| rds
+  bff -->|REDIS_ADDRS 多种子| rds
+  order -->|KAFKA_BROKERS| kf
+```
+
+K8S 对应关系：CloudNativePG Service `postgres-rw` / `postgres-ro`，RabbitMQ Cluster Operator Service `rabbitmq`，Redis StatefulSet `redis-0..5.redis-headless`，Strimzi bootstrap `simple-kafka-kafka-bootstrap`。方案与理由、资源配额见 [docs/middleware.md](docs/middleware.md)；故障演练数字见 [docs/runbooks/ha-failover.md](docs/runbooks/ha-failover.md)。
 
 ## 常用操作
 
@@ -159,9 +204,9 @@ compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job �
 | M4 BFF(Node/TS GraphQL) + web(React) | ✅ 已完成并验证（`scripts/smoke-graphql.sh`、浏览器 e2e） |
 | M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志；C++（opentelemetry-cpp 1.30.0）与 C（手写 W3C + OTLP/HTTP JSON）服务均有 server span；compose 与 kind 均验证 |
 | M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测（含 consecutiveGatewayErrors）、连接池溢出、重试、超时；集群内 Collector/Tempo/Loki/Grafana |
-| M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者） |
+| M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者）、[数据层故障转移](docs/runbooks/ha-failover.md)（compose 已实测；K8S 待 kind 3 worker 部署后补数字） |
 | M8 Kafka | ✅ compose：Kafka 4.4.0 KRaft + outbox Kafka relay + analytics 消费者，已验证回填 / 故障隔离 / 回放幂等 / 链路（[docs/kafka.md](docs/kafka.md)）；K8S：Strimzi 1.3.1 管理的 Kafka 4.3.2 + analytics（[deploy/k8s/README.md §9](deploy/k8s/README.md#9-kafka-旁路与-analyticsstrimzi)） |
-| M9 告警与中间件完善 | ✅ 55 条 K8S / 31 条 compose 告警规则（promtool 单测）、Alertmanager + 本地 webhook 接收器，compose 与 kind 均实测 firing / resolved（[docs/runbooks/alerts.md](docs/runbooks/alerts.md)）；postgres / kafka exporter、资源限制、PDB、中间件看板、PG 每日备份与恢复演练（[docs/middleware.md](docs/middleware.md)） |
+| M9 告警与中间件完善 | ✅ 告警规则（`scripts/ci/check-alerts.sh` 校验条数）、Alertmanager + 本地 webhook 接收器（[docs/runbooks/alerts.md](docs/runbooks/alerts.md)）；数据层在 compose 已做成 Patroni / Redis Cluster / RabbitMQ 3 节点 / Kafka 3 broker，K8S 清单为 CloudNativePG / Redis STS / RabbitMQ Operator / Strimzi 3 节点（[docs/middleware.md](docs/middleware.md)） |
 
 ## 目录
 

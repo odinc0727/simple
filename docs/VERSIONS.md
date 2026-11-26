@@ -49,6 +49,13 @@
 | alert-sink 运行镜像 | `python:3.15.2-slim-trixie`（只用标准库） | https://hub.docker.com/_/python |
 | C 依赖（payment-adapter，Debian trixie 包） | libmicrohttpd 1.0.1、librabbitmq 0.15（上游最新 0.18.1）、jansson 2.14、libpq 19、OpenSSL 3 | https://www.gnu.org/software/libmicrohttpd/ ；https://github.com/alanxz/rabbitmq-c/releases ；https://jansson.readthedocs.io/ |
 | k6 | **2.4.0**（镜像 `grafana/k6:2.4.0`） | https://github.com/grafana/k6/releases ；https://grafana.com/docs/k6/latest/ |
+| Redis | **8.12.0**（镜像 `redis:8.12.0-trixie`） | https://github.com/redis/redis/releases ；https://hub.docker.com/_/redis |
+| redis_exporter | **v1.99.0**（镜像 `oliver006/redis_exporter:v1.99.0`） | https://github.com/oliver006/redis_exporter/releases |
+| Patroni | **4.1.5**（镜像 `simple/patroni:19-4.1.5`，基于本仓库 PG19 镜像） | https://github.com/patroni/patroni/releases ；https://patroni.readthedocs.io/en/latest/ |
+| etcd | **v3.7.4**（镜像 `quay.io/coreos/etcd:v3.7.4`，distroless，含 `/usr/local/bin/etcdctl`） | https://github.com/etcd-io/etcd/releases |
+| HAProxy | **3.4.8**（镜像 `haproxy:3.4.8-alpine`） | https://www.haproxy.org/ ；https://hub.docker.com/_/haproxy |
+| CloudNativePG（K8S PostgreSQL Operator） | **1.30.2**（清单 `cnpg-1.30.2.yaml`，镜像 `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2`） | https://github.com/cloudnative-pg/cloudnative-pg/releases ；https://cloudnative-pg.io/documentation/1.30/ |
+| RabbitMQ Cluster Operator（K8S） | **2.23.3**（清单 `https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml`，镜像 `ghcr.io/rabbitmq/cluster-operator:2.23.3`） | https://github.com/rabbitmq/cluster-operator/releases ；https://www.rabbitmq.com/kubernetes/operator/install-operator |
 
 ## Go 模块（proxy.golang.org `@latest`）
 
@@ -64,6 +71,7 @@
 | go.opentelemetry.io/contrib/.../otelgrpc、otelhttp | v0.72.0 | https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc |
 | github.com/exaring/otelpgx | v0.13.0 | https://github.com/exaring/otelpgx |
 | github.com/twmb/franz-go（kgo；kmsg v1.15.2） | v1.22.3 | https://pkg.go.dev/github.com/twmb/franz-go/pkg/kgo ；https://github.com/twmb/franz-go |
+| github.com/redis/go-redis/v9 | v9.24.0 | https://pkg.go.dev/github.com/redis/go-redis/v9 ；https://github.com/redis/go-redis |
 
 ## 前端 / BFF（npm registry `latest`）
 
@@ -79,6 +87,7 @@
 | @grpc/proto-loader | 0.8.1 | https://www.npmjs.com/package/@grpc/proto-loader |
 | @graphql-yoga/plugin-prometheus / @prometheus-io/client | 7.1.1 / **0.16.1**（`prom-client` 改名后的官方后继，Prometheus 子项目；插件对 `prom-client ^15` 的 peer 依赖用 npm `overrides` 指向同一个包，不再安装已弃用的 prom-client） | https://the-guild.dev/graphql/yoga-server/docs/features/monitoring ；https://github.com/prometheus/client_js ；https://docs.npmjs.com/cli/configuring-npm/package-json#overrides |
 | pg / @types/pg | 8.23.1 / 8.23.1 | https://node-postgres.com/ |
+| ioredis | 6.1.0 | https://github.com/redis/ioredis ；https://www.npmjs.com/package/ioredis |
 | @opentelemetry/sdk-node、exporter-trace-otlp-grpc、instrumentation、instrumentation-http/-grpc | 0.301.2 | https://opentelemetry.io/docs/languages/js/ |
 | @opentelemetry/api / resources / semantic-conventions | 1.10.0 / 3.1.1 / 1.45.0 | 同上 |
 | @opentelemetry/instrumentation-pg / -undici；import-in-the-middle | 0.78.0 / 0.35.1；3.7.0 | https://github.com/nodejs/import-in-the-middle |
@@ -118,4 +127,5 @@
 | Apache Kafka（仅 K8S） | 4.3.2（Strimzi 1.3.1 管理） | 4.4.0（compose 使用） | Strimzi 1.3.1（核实时最新）支持的最高 Kafka 为 4.3.2；等 Strimzi 支持 4.4 后把 `kafka.yaml` 的 version / metadataVersion 一起升级 |
 | librabbitmq（payment-adapter） | 0.15（Debian trixie） | 0.18.1 | 使用发行版包避免自行编译；用到的 API（confirm select、basic.publish、heartbeat）在 0.15 中均已提供 |
 | Istio 安装方式 | istioctl 1.32.0（IstioOperator 文件） | Helm chart | 官方 Helm 仓库索引与 OCI 仓库在核实时（2026-11-25）尚无 1.32.0 chart |
+| CloudNativePG 官方支持的 PostgreSQL | 本仓库 PG **19** 镜像跑在 CNPG **1.30.2** 上 | CNPG 1.30.x 文档写明支持 PG 15–18；PG 19 支持从 1.31.0-rc1 起 | 应用栈统一 PG 19。1.30.2 是核实时（2026-11-26）的最新稳定版；是否能管 PG 19 实例须在 kind 上实测，若不行再改用 1.31.0-rc1 或把镜像降到 PG 18，并回写本行。 |
 

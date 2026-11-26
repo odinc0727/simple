@@ -50,7 +50,7 @@ for pw in order_svc "$DB_PASSWORD_ORDER_SVC"; do
     simple/postgres:19-postgis3.7-pgvector0.8.7 -h postgres -U order_svc -d simple -tAc 'select current_user'
 done
 # 实测（2026-11-25）：占位密码 → FATAL: password authentication failed for user "order_svc"；生成的密码 → order_svc
-docker compose -f deploy/compose/compose.yaml exec -T rabbitmq rabbitmqctl authenticate_user simple simple
+docker compose -f deploy/compose/compose.yaml exec -T rabbitmq-0 rabbitmqctl authenticate_user simple simple
 # 实测：user 'simple' - invalid credentials；用 $RABBITMQ_PASSWORD → Success
 ```
 
