@@ -1,0 +1,71 @@
+# =============================================================================
+# PostgreSQL 逻辑备份：每日 pg_dump（自定义格式 -Fc）到 PVC postgres-backups，保留最近 7 份
+#   pg_dump：      https://www.postgresql.org/docs/current/app-pgdump.html
+#   CronJob：      https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+#   恢复与演练：   docs/runbooks/backup-restore.md（手动触发：kubectl -n simple create job --from=cronjob/postgres-backup backup-now）
+#   告警：         PostgresBackupTooOld（kube-state-metrics kube_cronjob_status_last_successful_time，deploy/k8s/monitoring/alerts.yml）
+# 局限（演示环境）：备份与数据库在同一节点 / 同一存储，只防误删误改，不防节点或磁盘损坏；
+#   生产应使用 CloudNativePG 的 WAL 归档 + 基础备份到对象存储（支持时间点恢复，https://cloudnative-pg.io/documentation/current/backup/ ），
+#   或至少把 dump 上传到异地对象存储。
+# 使用与数据库相同的镜像，保证 pg_dump 主版本 ≥ 服务器版本。
+# =============================================================================
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-backups
+  labels: { app: postgres-backup }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  labels: { app: postgres-backup }
+spec:
+  schedule: "17 3 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid          # 上一次未结束时跳过，避免两个 dump 同时写
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: postgres-backup }
+        spec:
+          restartPolicy: OnFailure
+          # Istio 原生 sidecar（ENABLE_NATIVE_SIDECARS）：主容器退出后 Job 正常完成；经 sidecar 以 mTLS 访问 postgres（STRICT）
+          securityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999 }   # 官方 postgres 镜像中 postgres 用户
+          containers:
+            - name: pg-dump
+              image: simple/postgres:19-postgis3.7-pgvector0.8.7
+              imagePullPolicy: IfNotPresent
+              env:
+                - { name: PGHOST, value: postgres }
+                - { name: PGUSER, value: postgres }
+                - { name: PGDATABASE, value: simple }
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: simple-secrets, key: POSTGRES_PASSWORD } }
+                - { name: KEEP, value: "7" }
+              command: ["/bin/bash", "-ceu"]
+              args:
+                - |
+                  f=/backups/simple-$(date -u +%Y%m%dT%H%M%SZ).dump
+                  # 先写临时文件，成功且可读后再改名：目录里只会出现完整的备份
+                  pg_dump --format=custom --compress=zstd:3 --no-owner --file="$f.partial"
+                  pg_restore --list "$f.partial" > /dev/null      # 校验归档目录可读（不代表能恢复，恢复演练见 runbook）
+                  mv "$f.partial" "$f"
+                  echo "backup ok: $f $(du -h "$f" | cut -f1)"
+                  ls -1t /backups/simple-*.dump | tail -n +$((KEEP + 1)) | xargs -r rm -v --
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits: { memory: 512Mi }
+              volumeMounts: [{ name: backups, mountPath: /backups }]
+          volumes:
+            - name: backups
+              persistentVolumeClaim: { claimName: postgres-backups }

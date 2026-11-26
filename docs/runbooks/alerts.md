@@ -181,6 +181,14 @@ istiod 不可用：新 Pod 无法注入 sidecar，配置不再下发（已有流
 ### KubeDeploymentScaledToZero
 Deployment 被缩容到 0（服务已停止）。确认是否计划内；恢复：`kubectl -n <ns> scale deploy/<name> --replicas=1`。
 
+### PostgresBackupTooOld
+每日 `postgres-backup` CronJob 超过 26 小时没有成功。`kubectl -n simple get cronjob,job -l app=postgres-backup`，
+看最近 Job 的日志；常见原因：PVC 满（`kubectl -n simple exec` 进任一挂载 Pod 执行 `df -h /backups`）、密码变更、postgres 不可用。
+手动补一次：`kubectl -n simple create job --from=cronjob/postgres-backup backup-now`。详见 [backup-restore.md](backup-restore.md)。
+
+### KubeJobFailed
+某个 Job 达到 backoffLimit 仍失败。`kubectl -n <ns> logs job/<name> --all-containers`；修复后删除失败的 Job（告警随之恢复）。
+
 ### KubePodCrashLooping
 10 分钟内重启 ≥ 3 次。`kubectl logs <pod> -c <container> --previous` 看崩溃前日志。
 

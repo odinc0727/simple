@@ -15,6 +15,7 @@ resources:
   - infra/rabbitmq.yaml
   - infra/postgres-exporter.yaml
   - infra/pdb.yaml
+  - infra/postgres-backup.yaml
   - apps/promotion.yaml
   - apps/pricing.yaml
   - apps/risk.yaml

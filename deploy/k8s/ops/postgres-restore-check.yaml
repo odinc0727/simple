@@ -1,0 +1,49 @@
+# =============================================================================
+# 备份恢复演练 Job（手动执行，不在 kustomization 中）：
+#   取 PVC postgres-backups 中最新的 pg_dump，恢复到临时库 simple_restore_check，
+#   打印恢复库与线上库的关键表行数对比，然后删除临时库。
+#   kubectl apply -f deploy/k8s/ops/postgres-restore-check.yaml
+#   kubectl -n simple wait --for=condition=complete job/postgres-restore-check --timeout=300s
+#   kubectl -n simple logs job/postgres-restore-check -c restore
+# 文档：pg_restore https://www.postgresql.org/docs/current/app-pgrestore.html
+#       docs/runbooks/backup-restore.md
+# 真正的灾难恢复（覆盖 simple 库）步骤见 runbook，需先停写（缩容服务）。
+# =============================================================================
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: postgres-restore-check
+  namespace: simple
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels: { app: postgres-restore-check }
+    spec:
+      restartPolicy: Never
+      securityContext: { runAsUser: 999, runAsGroup: 999, fsGroup: 999 }
+      containers:
+        - name: restore
+          image: simple/postgres:19-postgis3.7-pgvector0.8.7
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: PGHOST, value: postgres }
+            - { name: PGUSER, value: postgres }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: POSTGRES_PASSWORD } }
+          command: ["/bin/bash", "-ceu"]
+          args:
+            - |
+              f=$(ls -1t /backups/simple-*.dump | head -1); echo "restore from $f"
+              dropdb --if-exists simple_restore_check
+              createdb simple_restore_check
+              pg_restore --dbname=simple_restore_check --no-owner --exit-on-error "$f"
+              q="select (select count(*) from order_svc.orders), (select count(*) from order_svc.outbox), (select count(*) from catalog.products), (select count(*) from public.schema_migrations)"
+              echo "restored : $(psql -d simple_restore_check -Atc "$q")"
+              echo "live now : $(psql -d simple -Atc "$q")"
+              dropdb simple_restore_check
+          volumeMounts: [{ name: backups, mountPath: /backups, readOnly: true }]
+      volumes:
+        - name: backups
+          persistentVolumeClaim: { claimName: postgres-backups }

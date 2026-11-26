@@ -59,7 +59,7 @@ Prometheus 活动目标全部 `up`：apisix、bff、inventory、notification、o
 rabbitmq、recommendation、risk、analytics、Kafka broker / Kafka Exporter（:9404）、istiod、kubernetes-*。
 
 2026-11-25（UTC-8）删除集群后从零执行 `scripts/k8s-up.sh`：4 分 37 秒完成（退出码 0），5 个 Secret 创建成功，
-迁移 Job 输出 `role passwords set: 9`；随后 smoke-graphql、浏览器 e2e、verify-tracing（11 个服务）、集群内 k6 全部通过。
+迁移 Job 输出 `role passwords set: 10`；随后 smoke-graphql、浏览器 e2e、verify-tracing（11 个服务）、集群内 k6 全部通过。
 APISIX：不带 key 100 个并发请求 13 × 200 / 87 × 429；带 `.env` 中的 `LOADTEST_KEY` 100 × 200；旧的、曾提交在仓库里的
 key → 401 `Invalid API key in request`。Grafana：生成的 admin 密码可登录；`admin/admin` 只会落到匿名 Viewer（建文件夹 403）。
 

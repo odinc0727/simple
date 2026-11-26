@@ -384,6 +384,25 @@ groups:
         annotations:
           summary: "{{ $labels.namespace }}/{{ $labels.deployment }} 副本数为 0（服务已停止）"
           runbook: docs/runbooks/alerts.md#kubedeploymentscaledtozero
+      - alert: PostgresBackupTooOld
+        # 每日 CronJob postgres-backup（deploy/k8s/base/infra/postgres-backup.yaml）超过 26h 没有成功过；
+        #   第二段覆盖“创建超过 26h 但从未成功”（此时没有 last_successful_time 序列）
+        expr: |
+          (time() - kube_cronjob_status_last_successful_time{cronjob="postgres-backup"}) > 26 * 3600
+          or
+          ((time() - kube_cronjob_created{cronjob="postgres-backup"}) > 26 * 3600
+            unless on (namespace, cronjob) kube_cronjob_status_last_successful_time{cronjob="postgres-backup"})
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL 备份超过 26 小时未成功"
+          runbook: docs/runbooks/alerts.md#postgresbackuptooold
+      - alert: KubeJobFailed
+        # Job 达到 backoffLimit 仍失败（迁移、备份、k6 等）；Job 删除或 TTL 清理后自动恢复
+        expr: kube_job_status_failed{namespace=~"simple|kafka|observability|monitoring"} > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} 失败"
+          runbook: docs/runbooks/alerts.md#kubejobfailed
       - alert: KubePodCrashLooping
         expr: increase(kube_pod_container_status_restarts_total[10m]) >= 3
         labels: { severity: warning }

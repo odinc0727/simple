@@ -136,3 +136,39 @@ tests:
             exp_annotations:
               summary: "simple/risk 副本数为 0（服务已停止）"
               runbook: docs/runbooks/alerts.md#kubedeploymentscaledtozero
+
+  # 备份：CronJob 创建于 t=0、从未成功，27h 时告警（promtool 中 time() 从 0 开始）
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_created{namespace="simple",cronjob="postgres-backup"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: PostgresBackupTooOld
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: PostgresBackupTooOld
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, cronjob: postgres-backup }
+            exp_annotations:
+              summary: "PostgreSQL 备份超过 26 小时未成功"
+              runbook: docs/runbooks/alerts.md#postgresbackuptooold
+
+  # 备份：24h 时成功过一次（值为秒级时间戳 86400）→ 27h 不告警；52h 时距上次成功 28h → 告警
+  - interval: 1h
+    input_series:
+      - series: 'kube_cronjob_created{namespace="simple",cronjob="postgres-backup"}'
+        values: '0x60'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="simple",cronjob="postgres-backup"}'
+        values: '_x23 86400x40'
+    alert_rule_test:
+      - eval_time: 27h
+        alertname: PostgresBackupTooOld
+        exp_alerts: []
+      - eval_time: 52h
+        alertname: PostgresBackupTooOld
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, cronjob: postgres-backup }
+            exp_annotations:
+              summary: "PostgreSQL 备份超过 26 小时未成功"
+              runbook: docs/runbooks/alerts.md#postgresbackuptooold
