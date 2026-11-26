@@ -218,6 +218,11 @@ spec:
   template:
     metadata:
       labels: { app: grafana }
+      # Grafana 自身指标（默认开启的 /metrics，https://grafana.com/docs/grafana/latest/setup-grafana/set-up-grafana-monitoring/ ）
+      #   让 ServiceDown 也覆盖 Grafana
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "3000"
     spec:
       # 官方镜像以 uid 472 运行；fsGroup 让 PVC 目录对其可写
       #   https://grafana.com/docs/grafana/latest/setup-grafana/installation/docker/#run-grafana-container-with-persistent-storage

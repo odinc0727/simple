@@ -34,6 +34,10 @@ spec:
       k8s:
         resources:
           requests: { cpu: 100m, memory: 256Mi }
+          # 上限：本集群约 20 个工作负载时 istiod 常驻 ~150Mi；1Gi 留足推送配置时的峰值，防止异常泄漏拖垮节点
+          #   https://istio.io/latest/docs/ops/deployment/performance-and-scalability/#control-plane-performance
+          limits: { memory: 1Gi }
+        # istiod 默认只有 readinessProbe（/ready），未设 livenessProbe 是上游的选择：控制面短暂不可用不影响已下发配置的数据面
   values:
     pilot:
       env:

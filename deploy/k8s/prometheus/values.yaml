@@ -31,6 +31,10 @@ alertmanager:
   resources:
     requests: { cpu: 10m, memory: 32Mi }
     limits: { memory: 128Mi }
+  configmapReload:
+    resources:
+      requests: { cpu: 5m, memory: 16Mi }
+      limits: { memory: 64Mi }
   config:
     route:
       receiver: alert-sink
@@ -73,6 +77,11 @@ serverFiles:
 configmapReload:
   prometheus:
     # 让 configmap-reload 边车也挂载并监视告警规则目录（--watched-dir），ConfigMap 更新后自动 POST /-/reload
+    # 资源：reloader 只做文件监视与 HTTP POST，常驻约 10–20Mi；给上限避免异常时占满节点内存
+    #   https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+    resources:
+      requests: { cpu: 5m, memory: 16Mi }
+      limits: { memory: 64Mi }
     extraVolumeDirs: [/etc/alerts.d]
     extraConfigmapMounts:
       - { name: prometheus-alerts, mountPath: /etc/alerts.d, configMap: prometheus-alerts, readOnly: true, subPath: "" }
