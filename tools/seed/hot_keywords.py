@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from catalog_data import LEAVES  # noqa: E402
+from catalog_data import LEAVES
 
 
 def main(path: str) -> None:
