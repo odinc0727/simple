@@ -449,6 +449,9 @@ services:
       # M8：启用 Kafka 旁路 relay。order 刻意不 depends_on kafka：Kafka 不可用时下单与 RabbitMQ 链路照常，
       # 只是 kafka_published_at 积压（docs/kafka.md 故障演练）
       KAFKA_BROKERS: kafka-1:9092,kafka-2:9092,kafka-3:9092   # 种子列表：任一节点可达即可发现整个集群
+      # Redis Cluster 种子节点（Idempotency-Key 快速路径）。刻意不 depends_on redis：Redis 不可用时下单照常（降级到数据库）
+      REDIS_ADDRS: redis-0:6379,redis-1:6379,redis-2:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/gen-secrets.py first}
     ports: ["127.0.0.1:8081:8080", "127.0.0.1:9091:9090"]
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”

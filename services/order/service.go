@@ -65,6 +65,7 @@ type orderService struct {
 	pricingTimeout   time.Duration
 	riskTimeout      time.Duration
 	inventoryTimeout time.Duration
+	idem             *idemCache // Idempotency-Key 的 Redis 快速路径（nil / Redis 故障时回落数据库），见 idem_cache.go
 }
 
 type placeItem struct {
@@ -81,6 +82,16 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 	}
 	if len(req.GetItems()) == 0 || len(req.GetItems()) > 50 {
 		return nil, status.Error(codes.InvalidArgument, "items must contain 1..50 lines")
+	}
+
+	// ---- 0. 幂等快速路径：同一 (customer_id, Idempotency-Key) 已下过单 → 直接返回，不调下游、不预占库存 ----
+	idemKeyStr := strings.TrimSpace(req.GetIdempotencyKey())
+	if id, ok := s.idem.lookup(ctx, customerID.String(), idemKeyStr); ok {
+		if o, err := s.GetOrder(ctx, id.String()); err == nil {
+			ordersPlaced.WithLabelValues("duplicate").Inc()
+			return o, nil
+		}
+		// 缓存指向的订单查不到（极少见）：忽略缓存，走完整流程，由数据库唯一约束裁决
 	}
 
 	// ---- 1. 读商品原价 ----
@@ -137,8 +148,8 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 	// 把当前 span 的 traceparent 随 outbox 行落库，relay 发布时继续这条链路
 	headersJSON, _ := json.Marshal(platform.InjectMap(ctx, map[string]string{"source": "order"}))
 	var idemKey *string
-	if k := strings.TrimSpace(req.GetIdempotencyKey()); k != "" {
-		idemKey = &k
+	if idemKeyStr != "" {
+		idemKey = &idemKeyStr
 	}
 	var savedID uuid.UUID
 	err = s.db.QueryRow(ctx,
@@ -154,9 +165,11 @@ func (s *orderService) PlaceOrder(ctx context.Context, req *orderv1.PlaceOrderRe
 		// 幂等命中：之前已用同一 idempotency_key 下过单，本次预占需要释放
 		s.compensate(orderID.String(), "idempotent replay")
 		ordersPlaced.WithLabelValues("duplicate").Inc()
+		s.idem.store(ctx, customerID.String(), idemKeyStr, savedID)
 		return s.GetOrder(ctx, savedID.String())
 	}
 	ordersPlaced.WithLabelValues("created").Inc()
+	s.idem.store(ctx, customerID.String(), idemKeyStr, savedID)
 	return s.GetOrder(ctx, savedID.String())
 }
 

@@ -96,6 +96,12 @@ func main() {
 		riskTimeout:      riskTimeout,
 		inventoryTimeout: inventoryTimeout,
 	}
+	// Redis Cluster（可选）：REDIS_ADDRS 为空则不启用。不参与 /readyz —— Redis 故障只是失去快速路径，不影响下单。
+	if rdb := platform.NewRedisCluster(platform.Env("REDIS_ADDRS", ""), os.Getenv("REDIS_PASSWORD"), "order"); rdb != nil {
+		svc.idem = &idemCache{rdb: rdb, ttl: 24 * time.Hour, breaker: platform.NewRedisBreaker(2 * time.Second)}
+		defer func() { _ = rdb.Close() }()
+		log.Info("redis idempotency fast path enabled")
+	}
 
 	grpcSrv := grpc.NewServer(platform.ServerOptions()...)
 	orderv1.RegisterOrderServiceServer(grpcSrv, &grpcHandler{svc: svc})
