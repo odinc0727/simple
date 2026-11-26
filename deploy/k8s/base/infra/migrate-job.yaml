@@ -1,6 +1,8 @@
 # 迁移 Job：镜像 simple/migrate:dev（db/migrate.Dockerfile，内含 db/migrations 与 scripts/migrate.sh）。
 # 幂等：已执行版本记录在 public.schema_migrations，可重复运行。
 # 借助 Istio 原生 sidecar（ENABLE_NATIVE_SIDECARS），主容器退出后 Job 能正常完成。
+# 文档：Job https://kubernetes.io/docs/concepts/workloads/controllers/job/
+#       原生 sidecar https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/
 apiVersion: batch/v1
 kind: Job
 metadata:

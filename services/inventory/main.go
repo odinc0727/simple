@@ -14,6 +14,11 @@
 //
 // 并发正确性由数据库保证：reserve_stock 对库存行 FOR UPDATE 加锁并按 product_id 排序避免死锁，
 // CHECK (reserved <= on_hand) 兜底防超卖（见 db/migrations/0004_inventory.sql）。
+//
+// 参考：
+//   gRPC Go https://grpc.io/docs/languages/go/
+//   gRPC 健康检查协议 https://grpc.io/docs/guides/health-checking/
+//   SELECT … FOR UPDATE https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE
 package main
 
 import (
