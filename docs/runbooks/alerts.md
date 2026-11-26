@@ -1,0 +1,217 @@
+# 告警处置手册（Alerts）
+
+告警规则：K8S `deploy/k8s/monitoring/alerts.yml`，compose `deploy/compose/prometheus/alerts.yml`（同名分组的告警名两边一致，
+`scripts/ci/check-alerts.sh` 校验）。通知链路：Prometheus → Alertmanager → webhook → `alert-sink`（本地接收端，`tools/alert-sink/`）。
+每条告警的 `annotations.runbook` 指向本文同名小节。
+
+| 入口 | compose | K8S（kind） |
+| --- | --- | --- |
+| Prometheus 告警页 | http://localhost:9090/alerts | http://localhost:19090/alerts |
+| Alertmanager | http://localhost:9093 | `kubectl -n monitoring port-forward svc/prometheus-alertmanager 19093:9093` |
+| 收到的通知 | `curl localhost:9096/alerts` | `kubectl -n monitoring port-forward svc/alert-sink 19096:8080` 后 `curl localhost:19096/alerts` |
+| Grafana | Alerting → 数据源 Alertmanager | 同左（http://localhost:13000） |
+
+文档：告警规则 https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/ ，
+Alertmanager https://prometheus.io/docs/alerting/latest/alertmanager/ ，
+静默 `amtool silence add` https://github.com/prometheus/alertmanager#amtool 。
+
+严重级别：**critical** 影响下单或可能丢数据，立即处理；**warning** 退化 / 积压；**info** 提示。
+演练脚本：`scripts/alerts-drill.sh {compose|k8s}`（见文末“演练记录”）。
+
+---
+
+## services —— 业务服务
+
+### ServiceDown
+Prometheus 连续 1 分钟抓取失败。compose：`$C ps` 看容器状态，`$C logs --tail=100 <svc>`；
+K8S：`kubectl -n <ns> describe pod <pod>`、`kubectl logs <pod> -c <container> --previous`。
+常见原因：进程崩溃 / OOM、启动卡在依赖（看 `/readyz` 返回的 problems）、指标端口变更。恢复后告警自动 resolved。
+
+### GrpcServerErrorRate
+gRPC 服务端返回 `Unknown/Internal/Unavailable/DeadlineExceeded/DataLoss/Unimplemented` 的比例 > 5%（业务拒绝不计）。
+按 `code`、`method` 拆分：`sum by (method, code) (rate(grpc_server_handling_seconds_count{app="<app>"}[5m]))`；
+在 Grafana Tempo 中按服务筛选 `status=error` 的 span 定位下游（数据库、RabbitMQ、bRPC 依赖）。
+
+### GrpcServerLatencyHigh
+gRPC p95 > 500ms。先看是否全部方法变慢（资源 / 数据库）还是单个方法（慢查询）：
+`histogram_quantile(0.95, sum by (method, le) (rate(grpc_server_handling_seconds_bucket[5m])))`；
+数据库侧看 `pg_stat_activity_max_tx_duration`、`PostgresLockWaitsHigh`，必要时 `scripts/threaddump.sh` 抓 goroutine。
+
+### BrpcServerErrorRate
+C++ bRPC 服务错误率 > 5%。直接访问内置页面：`/status`、`/vars/rpc_server_*_error`、`/rpcz`
+（https://brpc.apache.org/docs/builtin-services/status/ ）。K8S 经 `kubectl port-forward deploy/<svc> <port>`。
+
+### GraphQLErrorRate
+BFF GraphQL 错误比例 > 5%。`sum by (path, phase) (rate(graphql_envelop_error_result[5m]))` 找出出错字段；
+BFF 日志（Loki `{service_name="bff"}`）含 trace_id，可跳转 Tempo 查看下游调用。
+
+### GraphQLLatencyHigh
+GraphQL HTTP p95 > 1s。看 `graphql_envelop_phase_execute_bucket` 是否是执行阶段慢，再查对应 resolver 的下游（order / recommendation）。
+
+### OrderDegradationHigh
+下单走降级路径（风控 / 定价依赖失败）的比例 > 10%。检查 risk、pricing、promotion 是否 ServiceDown 或熔断（IstioCircuitBreakerOverflow）。
+
+## messaging —— Outbox 与 RabbitMQ
+
+### OutboxBacklog
+最老的待发布 outbox 消息等待 > 30s：relay 无法把事件发布到 RabbitMQ。处置见 [outbox-dlq.md §1](outbox-dlq.md)；
+`select * from ops.v_outbox_status where status<>'published'`。RabbitMQ 恢复后 relay 自动补发。
+
+### OutboxKafkaBacklog
+outbox → Kafka 旁路积压 > 120s（不影响下单，但 outbox 行无法归档）。检查 Kafka（KafkaBrokersDown）与 order 日志中的 `kafka relay` 错误，见 [docs/kafka.md](../kafka.md)。
+
+### OutboxDeadMessages
+outbox 消息超过重试上限被标记 dead，事件不会再自动投递。查看 `last_error` 后修复原因，再按 [outbox-dlq.md](outbox-dlq.md) 重置为 pending。
+
+### DeadLetterQueueNotEmpty
+消费者对某条消息达到投递上限（`x-delivery-limit`）后进入 `<queue>.dlq`。`scripts/dlq.sh list` / `peek <dlq>` 查看原因，
+修复消费者后 `replay`，或确认无用后 `purge`（[outbox-dlq.md §2](outbox-dlq.md)）。清空后告警 resolved。
+
+### UnroutedMessages
+有消息发布到 `simple.events` 但没有任何绑定匹配，被 alternate exchange 收进 `simple.events.unrouted`。
+通常是新事件类型缺少绑定或 routing key 拼写错误：`scripts/dlq.sh peek simple.events.unrouted` 查看 routing key，
+在 `deploy/compose/rabbitmq/definitions.json` 补绑定（https://www.rabbitmq.com/docs/ae ）。
+
+### RabbitMQQueueBacklog
+非死信队列待消费消息 > 1000 持续 5 分钟：消费者变慢或数量不足。看 `rabbitmq_queue_consumer_utilisation`，扩容消费者或排查慢处理。
+
+### RabbitMQQueueNoConsumers
+业务队列没有消费者（消费者服务全部停止 / 断连）。消息仍在队列中不会丢，恢复对应服务即可（inventory / notification / order / payment-adapter）。
+
+### RabbitMQResourceAlarm
+内存或磁盘水位告警，broker 阻塞所有发布者（outbox 随之积压）。`rabbitmq-diagnostics status`、`rabbitmq-diagnostics alarms`；
+处理积压队列、扩内存 / 磁盘（https://www.rabbitmq.com/docs/alarms ）。
+
+### RabbitMQDown
+RabbitMQ 指标消失。compose `$C ps rabbitmq`；K8S `kubectl -n simple get pod rabbitmq-0`、`kubectl logs rabbitmq-0 -c rabbitmq`。
+
+## kafka —— Kafka 与消费 lag
+
+### KafkaConsumerLagHigh
+消费组落后 > 100 条：analytics 停止或变慢。`kubectl -n simple get deploy analytics`、analytics 日志；
+`kafka-consumer-groups.sh --describe --group <group>` 查看各分区 lag。恢复后 lag 归零、告警 resolved（analytics 按 event_id 幂等去重，可安全重放）。
+
+### KafkaBrokersDown
+Kafka Exporter 看不到 broker（或 exporter 自身不可用）。K8S：`kubectl -n kafka get kafka,pods`、Strimzi operator 日志；compose：`$C ps kafka kafka-exporter`。
+
+### KafkaUnderReplicatedPartitions
+分区副本不足（单 broker 演示环境 replication.factor=1，不会触发；多 broker 时代表有 broker 掉线或复制跟不上）。
+
+## kafka-broker —— Kafka broker 指标（仅 K8S）
+
+### KafkaOfflinePartitions
+分区无 leader，读写失败。检查 broker Pod、KRaft controller 日志（https://kafka.apache.org/documentation/#monitoring ）。
+
+### KafkaActiveControllerMissing
+活动 controller 数不为 1：KRaft quorum 失效或脑裂。检查 controller 节点（本项目 dual-role 节点）与 `__cluster_metadata` 日志。
+
+## postgres —— PostgreSQL
+
+### PostgresDown
+postgres_exporter 报 `pg_up=0`（数据库不可达）或 exporter 自身消失。K8S `kubectl -n simple get pod postgres-0`，compose `$C ps postgres`；
+所有服务的 `/readyz` 会同时报 postgres。
+
+### PostgresConnectionsHigh
+连接数 > max_connections 的 80%。`select usename, application_name, state, count(*) from pg_stat_activity group by 1,2,3 order by 4 desc`，
+查连接泄漏或连接池过大；角色级 `CONNECTION LIMIT` 可限制单个服务。
+
+### PostgresDeadlocks
+5 分钟内出现死锁。数据库日志含 `deadlock detected` 与双方语句；修复加锁顺序（如按主键排序后 `FOR UPDATE`）。
+
+### PostgresLongTransaction
+存在运行 > 5 分钟的事务：阻塞 vacuum、持有锁。`select pid, now()-xact_start, state, query from pg_stat_activity order by 2 desc nulls last`，
+必要时 `select pg_cancel_backend(pid)` / `pg_terminate_backend(pid)`。
+
+### PostgresLockWaitsHigh
+锁数量 > 500 持续 5 分钟。`select * from pg_locks where not granted`，结合 `pg_blocking_pids(pid)` 找阻塞源。
+
+### PostgresDeadTuplesHigh
+表死元组 > 1 万且占比 > 20% 持续 15 分钟：autovacuum 跟不上（常见于 outbox 这类高频更新表）。
+看 `last_autovacuum`；长事务会阻止清理；可对该表调小 `autovacuum_vacuum_scale_factor`
+（https://www.postgresql.org/docs/current/routine-vacuuming.html ）。
+
+### PostgresReplicationLag
+副本延迟 > 30s（当前单实例不会触发；接入 CloudNativePG 等主从后生效）。
+
+## gateway —— APISIX（仅 K8S）
+
+### ApisixDown
+APISIX 指标消失：`kubectl -n gateway get pods`、`kubectl -n gateway logs deploy/apisix -c apisix`。
+
+### Apisix5xxRate
+网关 5xx 比例 > 5%：上游（bff）故障或 api-breaker 熔断。`sum by (code, route) (rate(apisix_http_status[5m]))`；配合 Istio5xxRate 看是网关还是上游。
+
+### ApisixLatencyHigh
+网关请求 p95 > 1s。对比 `type="upstream"` 的延迟判断是网关自身还是上游慢。
+
+### ApisixRateLimitingHigh
+超过一半请求被 429 限流（info）：压测或异常客户端。压测请使用免限流消费者（[load-testing.md](load-testing.md)）。
+
+## istio —— 服务网格（仅 K8S）
+
+### Istio5xxRate
+服务端 sidecar 报告的 5xx 比例 > 5%。`istioctl proxy-status`；按 `response_flags` 区分（`UO` 熔断、`UF` 连接失败、`URX` 重试耗尽）。
+
+### IstioLatencyHigh
+服务端 p95 > 1s。结合 Tempo 链路定位慢 span。
+
+### IstioCircuitBreakerOverflow
+DestinationRule `connectionPool` 上限被打满，Envoy 直接返回 503 UO（演示见 deploy/k8s/README.md 演示 5）。
+确认是突发流量还是下游变慢；按容量调整 `http2MaxRequests` / `maxPendingRequests`。
+
+### IstioOutlierEjection
+异常检测把某些端点剔除（连续 5xx / 连接失败）。剔除到期后自动恢复；持续发生说明对应 Pod 有问题（演示 4）。
+
+### IstiodDown
+istiod 不可用：新 Pod 无法注入 sidecar，配置不再下发（已有流量不受影响）。`kubectl -n istio-system get pods`。
+
+## kubernetes —— 工作负载（仅 K8S）
+
+### KubeDeploymentReplicasUnavailable
+可用副本少于期望：镜像拉取失败、探针失败、资源不足。`kubectl -n <ns> describe deploy/<name>`、`kubectl get events --sort-by=.lastTimestamp`。
+
+### KubeDeploymentScaledToZero
+Deployment 被缩容到 0（服务已停止）。确认是否计划内；恢复：`kubectl -n <ns> scale deploy/<name> --replicas=1`。
+
+### KubePodCrashLooping
+10 分钟内重启 ≥ 3 次。`kubectl logs <pod> -c <container> --previous` 看崩溃前日志。
+
+### KubeContainerOOMKilled
+容器因超过内存 limit 被 OOMKilled。看 `container_memory_working_set_bytes` 趋势，确认是泄漏还是 limit 过小，再调整 `resources.limits.memory`。
+
+### KubeContainerMemoryNearLimit
+工作集内存达到 limit 的 90% 持续 5 分钟，即将 OOM。同上。
+
+### KubePodNotReady
+Pod 处于 Pending / Unknown / Failed 超过 5 分钟：调度失败（资源、PVC）、镜像问题。`kubectl describe pod`。
+
+### KubeJobFailed
+Job 失败（如迁移 Job `migrate`）。`kubectl -n simple logs job/migrate`；修复后删除 Job 重新 apply。
+
+### KubePersistentVolumeFillingUp
+PVC 剩余空间 < 10%。扩容 PVC（StorageClass 需 `allowVolumeExpansion`）或清理数据（Prometheus 缩短 retention、Loki/Tempo 保留期）。
+注：kind 的 local-path 卷不提供 kubelet 卷统计，本地不会触发，逻辑由 `alerts.test.yml` 单测覆盖。
+
+### KubePersistentVolumeClaimNotBound
+PVC 未绑定：StorageClass 不存在或无可用 PV。`kubectl describe pvc`。
+
+## observability —— 监控自身
+
+### PrometheusRuleEvaluationFailures
+规则评估失败（告警可能失效）。Prometheus `/rules` 页面看 lastError；用 `scripts/ci/check-alerts.sh` 本地复现。
+
+### AlertmanagerNotificationsFailing
+Alertmanager 发送通知失败：接收端（alert-sink / 真实渠道）不可达。`kubectl -n monitoring logs prometheus-alertmanager-0`。
+
+### OtelCollectorExportFailures
+Collector 导出器持续失败（Tempo / Loki 不可用）。`kubectl -n observability logs ds/otel-collector`。
+
+### OtelCollectorQueueNearFull
+Collector 发送队列 > 80%，满后新数据被丢弃；通常因后端变慢。
+
+### TelemetryBackendDown
+Tempo 或 Loki 不可用：链路 / 日志查询失效，但不影响业务。检查对应 Pod / 容器与 PVC。
+
+---
+
+## 演练记录
