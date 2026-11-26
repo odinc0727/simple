@@ -105,6 +105,14 @@ Kafka Exporter 看不到 broker（或 exporter 自身不可用）。K8S：`kubec
 ### KafkaActiveControllerMissing
 活动 controller 数不为 1：KRaft quorum 失效或脑裂。检查 controller 节点（本项目 dual-role 节点）与 `__cluster_metadata` 日志。
 
+### StrimziReconciliationFailures
+Cluster Operator 调和 Kafka / KafkaNodePool / KafkaTopic 失败：配置变更（版本、资源、topic 参数）没有生效。
+`kubectl -n kafka logs deploy/strimzi-cluster-operator | grep -i error`，`kubectl -n kafka describe kafka simple-kafka` 看 status.conditions。
+
+### StrimziCertificateExpiringSoon
+Strimzi 自管证书剩余不足 21 天（正常在到期前 30 天自动续期）。检查 Operator 是否运行、`Kafka` 资源的 `clusterCa` / `clientsCa` 配置
+（https://strimzi.io/docs/operators/latest/deploying#security-certificate-renewal-str ）。
+
 ## postgres —— PostgreSQL
 
 ### PostgresDown

@@ -185,7 +185,7 @@ groups:
           summary: "{{ $value }} 个分区副本不足"
           runbook: docs/runbooks/alerts.md#kafkaunderreplicatedpartitions
 
-  # Kafka broker 自身指标（Strimzi Metrics Reporter :9404）；compose 的 apache/kafka 未暴露这些指标，故单独成组（仅 K8S）
+  # Kafka broker 自身指标（Strimzi Metrics Reporter :9404）与 Strimzi Operator 指标；compose 没有，故单独成组（仅 K8S）
   - name: kafka-broker
     rules:
       - alert: KafkaOfflinePartitions
@@ -202,6 +202,20 @@ groups:
         annotations:
           summary: "活动 KRaft controller 数为 {{ $value }}（应为 1）"
           runbook: docs/runbooks/alerts.md#kafkaactivecontrollermissing
+      - alert: StrimziReconciliationFailures
+        # Strimzi Cluster Operator 自身指标（:8080/metrics）；失败计数只在出现失败后才有序列
+        expr: sum by (kind, resource_name) (increase(strimzi_reconciliations_failed_total[10m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Strimzi 调和 {{ $labels.kind }}/{{ $labels.resource_name }} 失败（集群配置变更未生效）"
+          runbook: docs/runbooks/alerts.md#strimzireconciliationfailures
+      - alert: StrimziCertificateExpiringSoon
+        # Strimzi 自管 CA / 证书默认 365 天有效、到期前 30 天自动续期；剩余不足 21 天说明续期未发生
+        expr: min by (type) (strimzi_certificate_expiration_timestamp_ms / 1000 - time()) < 21 * 86400
+        labels: { severity: warning }
+        annotations:
+          summary: "Strimzi {{ $labels.type }} 证书将在 {{ $value | humanizeDuration }} 后过期"
+          runbook: docs/runbooks/alerts.md#strimzicertificateexpiringsoon
 
   # ---------------------------------------------------------------------------
   # PostgreSQL（postgres_exporter）

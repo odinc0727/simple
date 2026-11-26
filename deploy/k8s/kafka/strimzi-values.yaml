@@ -7,5 +7,10 @@ resources:
   requests: { cpu: 100m, memory: 384Mi }
   limits: { memory: 384Mi }
 # Operator 自身不进网格（命名空间 kafka 已禁用注入，这里再显式声明一次）
+# Pod 注解：同时让 Prometheus（kubernetes-pods 任务）抓取 Operator 自身指标（:8080/metrics，
+#   含 strimzi_reconciliations_failed_total、strimzi_resources 等）：https://strimzi.io/docs/operators/latest/deploying#assembly-metrics-str
 annotations:
   sidecar.istio.io/inject: "false"
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8080"
+  prometheus.io/path: /metrics
