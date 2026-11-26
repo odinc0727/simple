@@ -35,7 +35,19 @@ bootstrap:
       use_slots: true                      # 每个副本一个复制槽，主库保留其未接收的 WAL
       parameters:
         max_connections: 300
-        shared_preload_libraries: pg_stat_statements
+        # pg_stat_statements：SQL 级累计统计；auto_explain：慢语句自动记录执行计划（写入 PostgreSQL 日志 → docker logs）
+        #   https://www.postgresql.org/docs/19/pgstatstatements.html
+        #   https://www.postgresql.org/docs/19/auto-explain.html
+        #   改 shared_preload_libraries 需要重启：已有集群用 patronictl edit-config 后 patronictl restart（逐个节点，见 docs/db-performance.md）
+        shared_preload_libraries: pg_stat_statements,auto_explain
+        pg_stat_statements.track: all              # 连 PL/pgSQL 函数内部的语句也统计（place_order / reserve_stock 的耗时都在函数里）
+        track_io_timing: "on"                      # pg_stat_statements / EXPLAIN (BUFFERS) 给出读块耗时；先用 pg_test_timing 确认时钟开销低
+        auto_explain.log_min_duration: 200         # 与 log_min_duration_statement 一致：≥200ms 的语句记录计划
+        auto_explain.log_analyze: "on"             # 记录实际行数（而非只有估算），才能看出估算偏差
+        auto_explain.log_buffers: "on"
+        auto_explain.log_timing: "off"             # 关闭逐节点计时：log_analyze 的主要开销来源；总耗时仍会记录
+        auto_explain.log_nested_statements: "on"   # 函数内部的语句也记录
+        auto_explain.sample_rate: 0.1              # 只对 10% 的语句做插桩，控制 log_analyze 的常驻开销
         wal_level: replica
         hot_standby: "on"
         wal_log_hints: "on"                # pg_rewind 需要

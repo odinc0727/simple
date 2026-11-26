@@ -19,5 +19,6 @@ COPY --from=pgvector /usr/lib/postgresql/19/lib/vector.so /usr/lib/postgresql/19
 COPY --from=pgvector /usr/share/postgresql/19/extension/vector* /usr/share/postgresql/19/extension/
 COPY --from=pgvector /usr/include/postgresql/19/server/extension/vector /usr/include/postgresql/19/server/extension/vector
 
-# 预加载 pg_stat_statements 以便观察慢 SQL（https://www.postgresql.org/docs/current/pgstatstatements.html）
-CMD ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+# 预加载 pg_stat_statements（SQL 统计）与 auto_explain（慢语句执行计划），便于定位慢 SQL
+#   https://www.postgresql.org/docs/current/pgstatstatements.html  https://www.postgresql.org/docs/current/auto-explain.html
+CMD ["postgres", "-c", "shared_preload_libraries=pg_stat_statements,auto_explain"]

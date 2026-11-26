@@ -48,6 +48,17 @@ spec:
       max_connections: "300"
       log_min_duration_statement: "200"
       pg_stat_statements.track: all
+      # auto_explain：CNPG 检测到 auto_explain.* 参数后会自动把它加进 shared_preload_libraries（无需手写）
+      #   https://cloudnative-pg.io/documentation/current/postgresql_conf/#enabling-auto_explain
+      #   https://www.postgresql.org/docs/19/auto-explain.html
+      #   取值与 compose 的 docker/patroni/patroni.yml 保持一致，含义见那里的注释与 docs/db-performance.md
+      track_io_timing: "on"
+      auto_explain.log_min_duration: "200"
+      auto_explain.log_analyze: "on"
+      auto_explain.log_buffers: "on"
+      auto_explain.log_timing: "off"
+      auto_explain.log_nested_statements: "on"
+      auto_explain.sample_rate: "0.1"
       # 与 compose 的 Patroni 节点对齐的 WAL 保留
       wal_keep_size: 256MB
       # 默认 5min：新副本的 pg_basebackup 会等到下一个检查点才开始拷贝。kind 上首次克隆因此会卡住几分钟，
