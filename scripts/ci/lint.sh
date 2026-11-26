@@ -8,6 +8,7 @@
 #   TS：      tsc --noEmit（bff、web）            node:26.13.1-trixie-slim
 #   Actions： actionlint（含内嵌 run 脚本的 shellcheck）  rhysd/actionlint:1.7.12  https://github.com/rhysd/actionlint
 #   K8S：     kustomize build 全部入口能渲染       （若本机有 kustomize）
+#   文档：    Markdown 相对链接与锚点               scripts/check-links.py --offline（宿主机 python3，仅标准库）
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -51,4 +52,7 @@ if command -v kustomize >/dev/null; then
     echo "    deploy/k8s/$d ok"
   done
 fi
+step "Docs: markdown relative links / anchors"
+python3 scripts/check-links.py --offline
+
 echo; echo "LINT OK"
