@@ -1,0 +1,71 @@
+# =============================================================================
+# Patroni 配置（三个节点共用；节点名、对外地址、密码由环境变量 PATRONI_* 覆盖，见 compose.yaml）
+#   https://patroni.readthedocs.io/en/latest/yaml_configuration.html
+# =============================================================================
+scope: simple-pg                 # 集群名，etcd 中的键前缀 /service/simple-pg
+namespace: /service/
+
+restapi:
+  listen: 0.0.0.0:8008           # /primary /replica /health /metrics（HAProxy 健康检查与 Prometheus 抓取）
+  # 写操作（switchover、restart）需要 Basic 认证：PATRONI_RESTAPI_USERNAME / PATRONI_RESTAPI_PASSWORD
+
+etcd3:
+  hosts: etcd-0:2379,etcd-1:2379,etcd-2:2379
+
+bootstrap:
+  dcs:
+    # 主库租约 20s：主库失联超过 ttl 后由副本竞选。约束 ttl ≥ loop_wait + 2 × retry_timeout
+    #   https://patroni.readthedocs.io/en/latest/dynamic_configuration.html
+    ttl: 20
+    loop_wait: 5
+    retry_timeout: 5
+    maximum_lag_on_failover: 1048576       # 落后超过 1MB 的副本不参与竞选
+    # 同步复制：主库提交等待 1 个同步副本确认；故障转移只提升同步副本 → 已提交事务不丢（RPO=0）。
+    #   非 strict 模式：没有健康副本时自动退回异步，保证可写（可用性优先）。
+    #   https://patroni.readthedocs.io/en/latest/replication_modes.html#synchronous-mode
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    postgresql:
+      use_pg_rewind: true                  # 旧主恢复后用 pg_rewind 追上新时间线，无需全量重建
+      use_slots: true                      # 每个副本一个复制槽，主库保留其未接收的 WAL
+      parameters:
+        max_connections: 300
+        shared_preload_libraries: pg_stat_statements
+        wal_level: replica
+        hot_standby: "on"
+        wal_log_hints: "on"                # pg_rewind 需要
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_keep_size: 256MB
+        log_min_duration_statement: 200
+        password_encryption: scram-sha-256
+  initdb:
+    - encoding: UTF8
+    - locale: en_US.utf8
+    - data-checksums
+  post_bootstrap: /usr/local/bin/post-bootstrap.sh
+
+postgresql:
+  listen: 0.0.0.0:5432
+  data_dir: /var/lib/postgresql/patroni
+  bin_dir: /usr/lib/postgresql/19/bin
+  pgpass: /tmp/pgpass
+  # 副本首次克隆用 pg_basebackup。checkpoint=fast：立即在主库做检查点，否则要等下一个定时检查点
+  #   （checkpoint_timeout 默认 5 分钟；2026-11-26 实测副本卡在 "creating replica" 直到检查点到来）
+  #   https://patroni.readthedocs.io/en/latest/yaml_configuration.html#postgresql
+  #   https://www.postgresql.org/docs/current/app-pgbasebackup.html
+  basebackup:
+    - checkpoint: fast
+  authentication:
+    superuser:   { username: postgres }     # 密码：PATRONI_SUPERUSER_PASSWORD（= .env 的 POSTGRES_PASSWORD）
+    replication: { username: replicator }   # 密码：PATRONI_REPLICATION_PASSWORD（= REPLICATION_PASSWORD）
+    rewind:      { username: postgres }     # 密码：PATRONI_REWIND_PASSWORD
+  pg_hba:
+    - local all all trust
+    - host replication replicator 0.0.0.0/0 scram-sha-256
+    - host all all 0.0.0.0/0 scram-sha-256
+
+tags:
+  nofailover: false
+  noloadbalance: false
+  clonefrom: false
