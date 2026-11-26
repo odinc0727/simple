@@ -1,0 +1,75 @@
+# =============================================================================
+# compose 告警规则单元测试（promtool test rules）
+#   https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
+#   运行：scripts/ci/check-alerts.sh
+# =============================================================================
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+
+tests:
+  # 容器停止 → 抓取失败 1 分钟后 firing，恢复后消失
+  - interval: 15s
+    input_series:
+      - series: 'up{job="brpc-services",instance="risk:8003",service="risk"}'
+        values: '1 1 0 0 0 0 0 0 0 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 1m45s
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, job: brpc-services, instance: "risk:8003", service: risk }
+            exp_annotations:
+              summary: "brpc-services/risk:8003 指标抓取失败"
+              description: "Prometheus 连续 1 分钟无法抓取 risk:8003（service=risk）。"
+              runbook: docs/runbooks/alerts.md#servicedown
+      - eval_time: 2m30s
+        alertname: ServiceDown
+        exp_alerts: []
+
+  # DLQ 有消息立即告警；按队列区分
+  - interval: 15s
+    input_series:
+      - series: 'rabbitmq_queue_messages{queue="notification.order-events.dlq"}'
+        values: '0 2 2'
+      - series: 'rabbitmq_queue_messages{queue="notification.order-events"}'
+        values: '5 5 5'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: DeadLetterQueueNotEmpty
+        exp_alerts:
+          - exp_labels: { severity: warning, queue: notification.order-events.dlq }
+            exp_annotations:
+              summary: "死信队列 notification.order-events.dlq 有 2 条消息"
+              runbook: docs/runbooks/alerts.md#deadletterqueuenotempty
+
+  # bRPC 错误率（按 service 汇总；名字里带端口与方法）
+  - interval: 1m
+    input_series:
+      - series: 'rpc_server_8003_error{service="risk"}'
+        values: '0+10x10'
+      - series: 'rpc_server_8003_simple_risk_v1_risk_service_assess_count{service="risk"}'
+        values: '0+100x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: BrpcServerErrorRate
+        exp_alerts:
+          - exp_labels: { severity: warning, service: risk }
+            exp_annotations:
+              summary: "risk bRPC 错误率 10%"
+              runbook: docs/runbooks/alerts.md#brpcservererrorrate
+
+  # Postgres：exporter 在但 pg_up=0
+  - interval: 15s
+    input_series:
+      - series: 'pg_up{service="postgres-exporter"}'
+        values: '0x8'
+    alert_rule_test:
+      - eval_time: 90s
+        alertname: PostgresDown
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "PostgreSQL 不可达（postgres_exporter pg_up=0 或 exporter 不可用）"
+              runbook: docs/runbooks/alerts.md#postgresdown

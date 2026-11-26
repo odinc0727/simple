@@ -29,7 +29,7 @@ docker run --rm -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache -e GOFLAGS=-mod
   -v simple-ci-gomod:/tmp/gomod -v "$ROOT":/src -w /src "$GO_IMAGE" go vet ./...
 
 step "Python: ruff check"
-docker run --rm "${U[@]}" -v "$ROOT":/src -w /src ghcr.io/astral-sh/ruff:0.17.6 check --no-cache services/notification scripts
+docker run --rm "${U[@]}" -v "$ROOT":/src -w /src ghcr.io/astral-sh/ruff:0.17.6 check --no-cache services/notification scripts tools
 
 step "Shell: shellcheck"
 docker run --rm "${U[@]}" -v "$ROOT":/mnt -w /mnt koalaman/shellcheck:v0.11.0 -S warning scripts/*.sh scripts/ci/*.sh
@@ -46,7 +46,7 @@ done
 
 if command -v kustomize >/dev/null; then
   step "Kustomize: render every entry point"
-  for d in base mesh gateway observability kafka loadtest overlays/kind; do
+  for d in base mesh gateway observability kafka monitoring loadtest overlays/kind; do
     kustomize build --load-restrictor LoadRestrictionsNone "deploy/k8s/$d" >/dev/null
     echo "    deploy/k8s/$d ok"
   done

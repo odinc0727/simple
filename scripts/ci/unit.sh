@@ -3,7 +3,7 @@
 # CI 单元测试（本地与 GitHub Actions 共用；只依赖 docker）
 #   用法：scripts/ci/unit.sh
 #   Go：           go test -race ./...（internal/platform、services/order）   https://go.dev/doc/articles/race_detector
-#   Python：       scripts/tests（gen-secrets.py，标准库 unittest）
+#   Python：       scripts/tests（gen-secrets.py，标准库 unittest）、tools/alert-sink（告警 webhook 接收端）
 #                  services/notification/tests（在 simple/notification:dev 镜像内，依赖与生产一致；镜像不存在则先构建）
 #   Node / TS：    services/bff/test（node:test + 原生类型擦除）
 # =============================================================================
@@ -20,6 +20,9 @@ docker run --rm -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache -e GOFLAGS=-mod
 
 step "Python: scripts/tests"
 docker run --rm "${U[@]}" -v "$ROOT":/src -w /src python:3.15.2-slim-trixie python -m unittest discover -s scripts/tests -v
+
+step "Python: tools/alert-sink"
+docker run --rm "${U[@]}" -e PYTHONDONTWRITEBYTECODE=1 -v "$ROOT":/src -w /src python:3.15.2-slim-trixie python -m unittest discover -s tools/alert-sink -v
 
 step "Python: services/notification/tests"
 docker image inspect simple/notification:dev >/dev/null 2>&1 || docker build -q -t simple/notification:dev services/notification >/dev/null

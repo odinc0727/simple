@@ -34,6 +34,8 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh | bash -s -- 5.8.3 /usr/local/bin
           kustomize version
       - run: scripts/ci/lint.sh
+      - name: Alert rules (promtool check/test, amtool, compose ↔ K8S sync, runbook anchors)
+        run: scripts/ci/check-alerts.sh
 
   unit:
     runs-on: ubuntu-24.04
