@@ -1,0 +1,138 @@
+# =============================================================================
+# 告警规则单元测试（promtool test rules）：用合成时间序列验证表达式、for 时长与标签 / 注解
+#   https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
+#   运行：scripts/ci/check-alerts.sh
+# 重点覆盖难以在本地 kind 中真实触发的告警（PVC 将满、OOMKilled）以及容易写错的排除条件。
+# =============================================================================
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+
+tests:
+  # PVC 剩余 5% → 5 分钟后 firing（kind 的 local-path 卷没有 kubelet 卷统计，只能在这里验证）
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="simple",persistentvolumeclaim="data-postgres-0"}'
+        values: '50x10'
+      - series: 'kubelet_volume_stats_capacity_bytes{namespace="simple",persistentvolumeclaim="data-postgres-0"}'
+        values: '1000x10'
+      - series: 'kubelet_volume_stats_used_bytes{namespace="simple",persistentvolumeclaim="data-postgres-0"}'
+        values: '950x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: KubePersistentVolumeFillingUp
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: KubePersistentVolumeFillingUp
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: simple, persistentvolumeclaim: data-postgres-0 }
+            exp_annotations:
+              summary: "PVC simple/data-postgres-0 剩余空间 5%"
+              runbook: docs/runbooks/alerts.md#kubepersistentvolumefillingup
+
+  # OOMKilled：最近一次终止原因为 OOMKilled 且 10 分钟内有重启
+  - interval: 1m
+    input_series:
+      - series: 'kube_pod_container_status_last_terminated_reason{namespace="simple",pod="order-1",container="order",reason="OOMKilled"}'
+        values: '1x15'
+      - series: 'kube_pod_container_status_restarts_total{namespace="simple",pod="order-1",container="order"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: KubeContainerOOMKilled
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, pod: order-1, container: order, reason: OOMKilled }
+            exp_annotations:
+              summary: "simple/order-1 容器 order 被 OOMKilled"
+              runbook: docs/runbooks/alerts.md#kubecontaineroomkilled
+      # 重启发生在 10 分钟窗口之外 → 不再告警（终止原因字段会一直保留，不能单独作为条件）
+      - eval_time: 15m
+        alertname: KubeContainerOOMKilled
+        exp_alerts: []
+
+  # gRPC 错误率只统计服务端故障码：业务拒绝（FailedPrecondition）不算
+  - interval: 1m
+    input_series:
+      - series: 'grpc_server_handling_seconds_count{namespace="simple",app="inventory",code="OK"}'
+        values: '0+60x10'
+      - series: 'grpc_server_handling_seconds_count{namespace="simple",app="inventory",code="FailedPrecondition"}'
+        values: '0+60x10'
+      - series: 'grpc_server_handling_seconds_count{namespace="simple",app="order",code="OK"}'
+        values: '0+60x10'
+      - series: 'grpc_server_handling_seconds_count{namespace="simple",app="order",code="Unavailable"}'
+        values: '0+20x10'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: GrpcServerErrorRate
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, app: order }
+            exp_annotations:
+              summary: "order gRPC 服务端错误率 25%"
+              runbook: docs/runbooks/alerts.md#grpcservererrorrate
+
+  # 没有消费者：DLQ 与 unrouted 兜底队列除外
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_consumers{queue="simple.events.unrouted"}'
+        values: '0x5'
+      - series: 'rabbitmq_queue_consumers{queue="inventory.order-events.dlq"}'
+        values: '0x5'
+      - series: 'rabbitmq_queue_consumers{queue="notification.order-events"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: RabbitMQQueueNoConsumers
+        exp_alerts:
+          - exp_labels: { severity: critical, queue: notification.order-events }
+            exp_annotations:
+              summary: "队列 notification.order-events 没有消费者"
+              runbook: docs/runbooks/alerts.md#rabbitmqqueuenoconsumers
+
+  # 死元组：数量与比例两个条件同时满足才告警
+  - interval: 1m
+    input_series:
+      - series: 'pg_stat_user_tables_n_dead_tup{datname="simple",schemaname="order_svc",relname="outbox"}'
+        values: '50000x20'
+      - series: 'pg_stat_user_tables_n_live_tup{datname="simple",schemaname="order_svc",relname="outbox"}'
+        values: '50000x20'
+      - series: 'pg_stat_user_tables_n_dead_tup{datname="simple",schemaname="order_svc",relname="orders"}'
+        values: '20000x20'
+      - series: 'pg_stat_user_tables_n_live_tup{datname="simple",schemaname="order_svc",relname="orders"}'
+        values: '1000000x20'
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: PostgresDeadTuplesHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, datname: simple, schemaname: order_svc, relname: outbox }
+            exp_annotations:
+              summary: "order_svc.outbox 死元组 50000（autovacuum 跟不上？）"
+              runbook: docs/runbooks/alerts.md#postgresdeadtupleshigh
+
+  # Kafka lag：按消费组 + 主题汇总各分区
+  - interval: 30s
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="simple-analytics",topic="simple.order-events",partition="0"}'
+        values: '0 80 80 80 80 80'
+      - series: 'kafka_consumergroup_lag{consumergroup="simple-analytics",topic="simple.order-events",partition="1"}'
+        values: '0 70 70 70 70 70'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: KafkaConsumerLagHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, consumergroup: simple-analytics, topic: simple.order-events }
+            exp_annotations:
+              summary: "消费组 simple-analytics 在 simple.order-events 上落后 150 条"
+              runbook: docs/runbooks/alerts.md#kafkaconsumerlaghigh
+
+  # 部署被缩到 0（停服）
+  - interval: 30s
+    input_series:
+      - series: 'kube_deployment_spec_replicas{namespace="simple",deployment="risk"}'
+        values: '1 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: KubeDeploymentScaledToZero
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: simple, deployment: risk }
+            exp_annotations:
+              summary: "simple/risk 副本数为 0（服务已停止）"
+              runbook: docs/runbooks/alerts.md#kubedeploymentscaledtozero

@@ -1,0 +1,53 @@
+# =============================================================================
+# alert-sink：Alertmanager webhook 接收端（演练 / 本地验证用，非生产通知渠道）
+#   代码：tools/alert-sink/alert_sink.py（仅 Python 标准库，以 ConfigMap 挂载，直接用官方 python 镜像运行，无需构建）
+#   接口：POST /alerts（Alertmanager webhook）  GET /alerts?alertname=&status=  GET /metrics  GET /healthz
+#   Alertmanager webhook 负载：https://prometheus.io/docs/alerting/latest/configuration/#webhook_config
+# =============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alert-sink
+  labels: { app: alert-sink }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: alert-sink } }
+  template:
+    metadata:
+      labels: { app: alert-sink }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /metrics
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, runAsGroup: 65534 }
+      containers:
+        - name: alert-sink
+          image: python:3.15.2-slim-trixie
+          command: ["python", "-u", "/app/alert_sink.py"]
+          env:
+            - { name: PORT, value: "8080" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: script, mountPath: /app, readOnly: true }]
+      volumes:
+        - name: script
+          configMap: { name: alert-sink-script }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alert-sink
+  labels: { app: alert-sink }
+spec:
+  selector: { app: alert-sink }
+  ports: [{ name: http, port: 8080, targetPort: http }]

@@ -6,7 +6,7 @@
 # 镜像来自本地 compose 构建（docker compose -f deploy/compose/compose.yaml build），再 kind load 进节点。
 #   C++ 服务依赖基础镜像：docker/brpc-base → docker/brpc-otel-base（见 README「快速开始」）
 # 版本：kind v0.33.0 / kindest/node:v1.37.0 / Istio 1.32.0 / Helm 4.3.2 / Kustomize 5.8.3 /
-#       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0）/ APISIX 3.21.0 /
+#       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0 / Alertmanager v0.35.1 / kube-state-metrics v2.20.0）/ APISIX 3.21.0 /
 #       Strimzi 1.3.1（Kafka 4.3.2，KRaft）
 # =============================================================================
 set -euo pipefail
@@ -39,7 +39,9 @@ done
 echo "==> 4/7 安装 Istio（istioctl）"
 istioctl install --context "kind-$CLUSTER" -f "$ROOT/deploy/k8s/istio/istio-operator.yaml" -y
 
-echo "==> 5/7 安装 Prometheus（Helm）"
+echo "==> 5/7 安装 Prometheus + Alertmanager + kube-state-metrics（Helm）"
+# 先建 monitoring 命名空间中的告警规则 ConfigMap 与 alert-sink：chart 的 Prometheus Pod 挂载该 ConfigMap，缺失会卡在 ContainerCreating
+kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/monitoring" | "${K[@]}" apply -f -
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
 helm repo update prometheus-community >/dev/null
 helm upgrade --install prometheus prometheus-community/prometheus --kube-context "kind-$CLUSTER" \
@@ -66,6 +68,7 @@ kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlay
 "${K[@]}" -n kafka wait kafka/simple-kafka --for=condition=Ready --timeout=600s
 "${K[@]}" -n kafka wait kafkatopic/simple.order-events --for=condition=Ready --timeout=180s
 "${K[@]}" -n simple rollout status deploy/analytics --timeout=300s
+"${K[@]}" -n monitoring rollout status deploy/alert-sink --timeout=180s
 echo
 echo "完成：前端 http://localhost:18080/   GraphQL http://localhost:18080/graphql   Prometheus http://localhost:19090/"
 echo "      Grafana http://localhost:13000/ （匿名只读；admin 密码：deploy/compose/.env 中的 GRAFANA_ADMIN_PASSWORD）"

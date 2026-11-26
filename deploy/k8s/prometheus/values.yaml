@@ -1,21 +1,89 @@
 # =============================================================================
 # prometheus-community/prometheus Helm chart values（chart 30.0.1 / Prometheus v3.16.0）
 #   https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus
-# 只部署 Prometheus server；抓取方式：
+# 组件：Prometheus server + Alertmanager（子 chart alertmanager 2.5.2 / v0.35.1）+ kube-state-metrics（子 chart 9.1.0 / v2.20.0）
+# 告警规则：deploy/k8s/monitoring/alerts.yml → ConfigMap prometheus-alerts（scripts/k8s-up.sh 先于本 chart apply）
+#   → 挂载到 /etc/alerts.d，并由 configmap-reload 边车监视、变更后热加载
+# 告警通知：Alertmanager → webhook → monitoring/alert-sink（本地验证用接收端，见 tools/alert-sink/）
+# 抓取方式：
 #   - kubernetes-pods：按 prometheus.io/* 注解发现。Istio 注入后注解被改写为 :15020/stats/prometheus，
 #     其中合并了 Envoy 指标与应用自身指标（enablePrometheusMerge）
 #   - istiod：控制面指标
 # =============================================================================
-alertmanager: { enabled: false }
 prometheus-pushgateway: { enabled: false }
+# node-exporter 需要 hostPID / hostNetwork 读宿主机指标；kind 节点是 Docker 容器，宿主机指标无意义，故不部署
 prometheus-node-exporter: { enabled: false }
-kube-state-metrics: { enabled: false }
+
+# ---------------------------------------------------------------------------
+# Alertmanager（https://prometheus.io/docs/alerting/latest/configuration/）
+#   chart 值：https://github.com/prometheus-community/helm-charts/tree/main/charts/alertmanager
+#   Prometheus 侧的 alerting.alertmanagers 由本 chart 自动生成（按 Pod 发现同命名空间的 alertmanager）
+# ---------------------------------------------------------------------------
+alertmanager:
+  enabled: true
+  image: { tag: v0.35.1 }
+  # 静默 / 通知日志（nflog）持久化，重启后不重复发送、不丢静默
+  persistence: { enabled: true, size: 256Mi }
+  # 让 kubernetes-pods 任务抓取 Alertmanager 自身指标（alertmanager_notifications_failed_total 等）
+  podAnnotations:
+    prometheus.io/scrape: "true"
+    prometheus.io/port: "9093"
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 128Mi }
+  config:
+    route:
+      receiver: alert-sink
+      # 同一告警名 + 同一对象的告警合并成一次通知
+      group_by: [alertname, namespace, app, queue, consumergroup, deployment, destination_workload]
+      group_wait: 10s        # 新分组首次通知前等待，合并同时触发的告警
+      group_interval: 30s    # 分组内有新告警 / 恢复时的最短通知间隔（演示取短；生产常用 5m）
+      repeat_interval: 4h    # 仍在 firing 的告警重复提醒间隔
+    receivers:
+      - name: alert-sink
+        webhook_configs:
+          - url: http://alert-sink.monitoring.svc:8080/alerts
+            send_resolved: true   # 恢复时也通知（验证 firing → resolved）
+    # 抑制：同一对象已有 critical 告警时，压制同名对象上的 warning（如 ServiceDown 时不再报其错误率）
+    #   https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule
+    inhibit_rules:
+      - source_matchers: [severity="critical"]
+        target_matchers: [severity="warning"]
+        equal: [namespace, app]
+
+# ---------------------------------------------------------------------------
+# kube-state-metrics：Deployment 副本、Pod 重启 / OOM、PVC 状态等对象指标
+#   https://github.com/kubernetes/kube-state-metrics/tree/main/docs/metrics
+#   chart 默认 prometheusScrape: true（Service 带 prometheus.io/scrape 注解，由 kubernetes-service-endpoints 任务抓取）
+# ---------------------------------------------------------------------------
+kube-state-metrics:
+  enabled: true
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 256Mi }
+
+# 规则文件：在 chart 默认列表基础上追加 /etc/alerts.d/*.yml（ConfigMap prometheus-alerts）
+serverFiles:
+  prometheus.yml:
+    rule_files:
+      - /etc/config/recording_rules.yml
+      - /etc/config/alerting_rules.yml
+      - /etc/alerts.d/*.yml
+
+configmapReload:
+  prometheus:
+    # 让 configmap-reload 边车也挂载并监视告警规则目录（--watched-dir），ConfigMap 更新后自动 POST /-/reload
+    extraVolumeDirs: [/etc/alerts.d]
+    extraConfigmapMounts:
+      - { name: prometheus-alerts, mountPath: /etc/alerts.d, configMap: prometheus-alerts, readOnly: true, subPath: "" }
 
 server:
   image:
     tag: v3.16.0
   global:
     scrape_interval: 15s
+    # chart 默认 1m；15s 让告警 for 时长更精确（演练时 firing / resolved 更快送达）
+    evaluation_interval: 15s
   # TSDB 放在 PVC 上（kind 默认 StorageClass standard），Pod 重建后历史指标仍在
   #   chart 值 server.persistentVolume.*：https://github.com/prometheus-community/helm-charts/blob/main/charts/prometheus/values.yaml
   persistentVolume:
@@ -31,6 +99,9 @@ server:
     nodePort: 30090
   resources:
     requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  extraConfigmapMounts:
+    - { name: prometheus-alerts, mountPath: /etc/alerts.d, configMap: prometheus-alerts, readOnly: true, subPath: "" }
 
 extraScrapeConfigs: |
   - job_name: istiod

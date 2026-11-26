@@ -1,0 +1,9 @@
+# monitoring 命名空间：Prometheus / Alertmanager / kube-state-metrics（Helm）与 alert-sink。
+# 不注入 Istio sidecar：抓取与告警通知走明文 HTTP，避免监控链路依赖网格自身（网格故障时仍能告警）。
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    name: monitoring
+    istio-injection: disabled
