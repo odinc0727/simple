@@ -16,8 +16,8 @@
 # 主库失联时 Operator 把最新的同步副本提升为主，并把 postgres-rw 的端点切过去（Pod 标签 cnpg.io/instanceRole=primary）。
 #
 # 版本说明（docs/VERSIONS.md 例外条目）：CloudNativePG 1.30.2 是核实时最新稳定版，官方支持矩阵为 PostgreSQL 15–18；
-#   PG 19 的正式支持在 1.31.0-rc1（预发布）中。清单沿用 compose 同一个 PG19 镜像，必须在 kind 上实际跑通初始化、
-#   流复制与故障切换后再把结果写入 docs/runbooks/ha-failover.md；若 1.30.2 无法管理 PG 19，再改用 1.31.0-rc1 或把镜像降到 PG 18。
+#   PG 19 的正式支持在 1.31.0-rc1（预发布）中。清单沿用 compose 同一个 PG19 镜像。2026-11-26 已在 kind 上实测初始化、
+#   3 实例流复制（sync_state=quorum）与故障切换（19.8s，见 docs/runbooks/ha-failover.md）；待 1.31 正式版发布后去掉此说明。
 #
 # 不注入 Istio sidecar（inheritedMetadata 注解）：实例之间的流复制与 Operator 到实例管理端口（8000）的通信由 CNPG 自己做 TLS，
 #   再叠加 sidecar 会拦截这些端口；网格内客户端到无 sidecar 端点时 Istio 自动用明文（auto mTLS）。

@@ -64,9 +64,34 @@ python3 scripts/ha-drill.py k8s all
 
 同一次「全部组件」跑（11:30–11:39）里的 Redis 行（`switchover_s=None`）作废，以 11:44 轮为准。
 
-## K8S 实测
+### K8S 部署与演练中修复
 
-（kind 1 控制面 + 3 worker，CloudNativePG / RabbitMQ Cluster Operator / Strimzi 3 broker / Redis 6 Pod。数字待该环境演练完成后写入。）
+| 现象 | 原因 | 修复 | 修复后 |
+| --- | --- | --- | --- |
+| RabbitMQ Cluster Operator 清单 apply 失败 / Pod 挂不上 `cluster-operator-webhook-server-cert` | Operator 2.20+ 依赖 cert-manager 签发 webhook 证书 | `k8s-up.sh` 先装 cert-manager v1.21.3，等 webhook Ready 再 apply Operator | Operator Ready，Certificate Ready=True |
+| RabbitMQ 节点 Init 失败：`configmap "rabbitmq-config" not found` | kustomize 给 ConfigMap 加了 hash 后缀，`RabbitmqCluster` 是 CRD，名字不会被改写 | 该 `configMapGenerator` 关闭 `nameSuffixHash` | 3 个 `rabbitmq-server-*` Ready |
+| 新 CNPG 副本的 `pg_basebackup` 停在 “waiting for checkpoint” | 默认 `checkpoint_timeout=5min` | 改为 30s；第一次用主库 `CHECKPOINT` 立即解开 | 3 实例约 4 分钟进入 Cluster in healthy state。**PG 19 镜像可以在 CNPG 1.30.2 上完成初始化、流复制、同步复制与故障切换。** |
+| k6 立刻退出 255，请求数全是 0 | k6 2.4.0 没有 `--no-summary` | 去掉该旗标 | 完整请求与对账数字如上表 |
+| Redis 只删 Pod 时 `switchover_s=None` | local-path PVC 钉在原 worker，StatefulSet 在 5s 超时内拉起原主 | 演练对 Redis 先 cordon 再删，恢复时 uncordon | 7.9s 切换，0 失败 |
+
+## K8S 实测（2026-11-26，UTC+8，20 req/s，120s，第 30 秒杀节点）
+
+环境：同一台 box（8 CPU / 15 GB）上的 kind（1 控制面 + 3 worker）。CloudNativePG 3 实例（PG 19 镜像跑在 Operator 1.30.2 上，初始化 / 流复制 / 同步复制 / 故障切换均已跑通）、Redis 6 Pod、RabbitMQ Cluster Operator 3 节点、Strimzi 3 broker。入口经 APISIX（http://localhost:18080）。演练脚本在命名空间 `simple` 内起带 Istio sidecar 的 k6 Pod（STRICT mTLS）。
+
+| 组件 | 被杀节点 | 组件切换耗时 | 写成功+失败 / 读成功+失败 | 失败时间窗（相对杀节点） | 订单 DB / k6 201 | 未投递 RMQ/Kafka | inbox 缺失 | 重复投递（已去重） |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| PostgreSQL（CloudNativePG） | postgres-2 → postgres-1 | 19.8 s | 1572+349 / 440+40，503×360、504×29 | +2.1s … +25.2s | 1601 / 1572 | 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Redis Cluster | redis-0（副本 redis-3 提升为主） | 7.9 s | 1921+0 / 480+0 | — | 1921 / 1921 | 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| RabbitMQ | rabbitmq-server-0 | 1.9 s | 1920+0 / 480+0 | — | 1920 / 1920 | 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Kafka | simple-kafka-dual-role-1 | 1.9 s | 1921+0 / 480+0 | — | 1921 / 1921 | 0 / 0 | 0 / 0 / 0 | 0 / 0 / 0 |
+
+读法：
+
+- **PostgreSQL**：切换耗时与 compose（Patroni 19.8s）几乎相同。失败窗口里除 503 外还有 29 次 504（网关/网格超时）；数据库订单数比 k6 收到的 201 多 29，正好对上这 29 次——事务已提交但客户端没收到响应，Idempotency-Key 重试会回到同一订单，不算丢单。outbox / inbox 无丢失、无重复。读路径失败 40 次（BFF 经网格，比 compose 直连多了一段超时）。
+- **Redis**：第一次只 `kubectl delete --force` 时，local-path PVC 把替换 Pod 钉在同一 worker，StatefulSet 在 `cluster-node-timeout`（5s）内把原主拉起来，`switchover_s` 为 None，业务仍 0 失败（缓存降级）。脚本改为先 cordon 该 worker 再删 Pod 后，副本在 7.9s 提升为主（与 compose 7.3s 接近），仍 0 失败、0 丢失。恢复时 uncordon。
+- **RabbitMQ** / **Kafka**：leader 迁走分别 1.9s / 1.9s，0 失败、0 丢失、0 重复。比 compose 的 Kafka（10.2s，3 次 analytics 去重）更干净，多半是网格内客户端重连更快、且这次没有碰到 rebalance 重复投递。
+
+部署过程中还修了两件会让集群起不来的问题，见下文「过程中修复」的 K8S 行。
 
 ## 日常处置（与告警对应）
 

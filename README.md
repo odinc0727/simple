@@ -204,9 +204,9 @@ compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job �
 | M4 BFF(Node/TS GraphQL) + web(React) | ✅ 已完成并验证（`scripts/smoke-graphql.sh`、浏览器 e2e） |
 | M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志；C++（opentelemetry-cpp 1.30.0）与 C（手写 W3C + OTLP/HTTP JSON）服务均有 server span；compose 与 kind 均验证 |
 | M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测（含 consecutiveGatewayErrors）、连接池溢出、重试、超时；集群内 Collector/Tempo/Loki/Grafana |
-| M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者）、[数据层故障转移](docs/runbooks/ha-failover.md)（compose 已实测；K8S 待 kind 3 worker 部署后补数字） |
+| M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者）、[数据层故障转移](docs/runbooks/ha-failover.md)（compose 与 kind 3 worker 均已实测） |
 | M8 Kafka | ✅ compose：Kafka 4.4.0 KRaft + outbox Kafka relay + analytics 消费者，已验证回填 / 故障隔离 / 回放幂等 / 链路（[docs/kafka.md](docs/kafka.md)）；K8S：Strimzi 1.3.1 管理的 Kafka 4.3.2 + analytics（[deploy/k8s/README.md §9](deploy/k8s/README.md#9-kafka-旁路与-analyticsstrimzi)） |
-| M9 告警与中间件完善 | ✅ 告警规则（`scripts/ci/check-alerts.sh` 校验条数）、Alertmanager + 本地 webhook 接收器（[docs/runbooks/alerts.md](docs/runbooks/alerts.md)）；数据层在 compose 已做成 Patroni / Redis Cluster / RabbitMQ 3 节点 / Kafka 3 broker，K8S 清单为 CloudNativePG / Redis STS / RabbitMQ Operator / Strimzi 3 节点（[docs/middleware.md](docs/middleware.md)） |
+| M9 告警与中间件完善 | ✅ 告警规则 66 条 K8S / 43 条 compose（`scripts/ci/check-alerts.sh`）、Alertmanager + 本地 webhook 接收器（[docs/runbooks/alerts.md](docs/runbooks/alerts.md)）；数据层在 compose（Patroni / Redis Cluster / RabbitMQ 3 / Kafka 3）与 kind（CloudNativePG / Redis STS / RabbitMQ Operator / Strimzi 3，1 控制面 + 3 worker）均已部署并做故障演练（[docs/middleware.md](docs/middleware.md)） |
 
 ## 目录
 

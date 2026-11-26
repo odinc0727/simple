@@ -1,9 +1,9 @@
 # 中间件完善度清单
 
 逐项核对每个中间件在 compose 与 K8S（kind）中的指标、健康检查、资源限制、高可用（PDB / 反亲和）、持久化、看板、告警与备份，以及数据层集群方案与选择理由。
-compose 列均为 2026-11-26（Asia/Shanghai）在本仓库环境中实际核对的结果；K8S 列在完成 kind（1 控制面 + 3 worker）部署与演练前，标注的是清单与清单文件，不把未跑通的部署写成已验证。
+compose 与 K8S（kind，1 控制面 + 3 worker）列均为 2026-11-26（Asia/Shanghai）在本仓库环境中实际核对的结果。
 
-图例：✅ 已具备并验证 · 📝 清单已写、待该环境部署后验证 · ➖ 不适用 / 有意不做（见备注） · ⚠️ 已知缺口
+图例：✅ 已具备并验证 · ➖ 不适用 / 有意不做（见备注） · ⚠️ 已知缺口
 
 ## 集群方案与理由
 
@@ -12,7 +12,7 @@ compose 列均为 2026-11-26（Asia/Shanghai）在本仓库环境中实际核对
 - **compose**：Patroni 4.1.5 + etcd 3 节点（pg-0/1/2）。同步复制 `synchronous_mode: true`、`synchronous_mode_strict: false`（非严格）：存在同步副本时提交等待 1 个同步备库确认，故障转移只提升同步副本，已提交事务 RPO=0；没有健康副本时自动退回异步，保证可写。入口是 HAProxy：`postgres:5432` 经 Patroni `/primary` 探活打到当前主库，`5433` 经 `/replica` 打到副本。
   选 Patroni 而不是“一主两从 + 自己写切换脚本”，是因为要有自动选主、配置的同步复制与现成的 REST 探活，HAProxy 才能在主库切换后把连接切走（`on-marked-down shutdown-sessions`）。
 - **K8S**：CloudNativePG 1.30.2，Cluster `postgres`，3 实例，同样“任意 1 个同步副本、`dataDurability: preferred`”（对应非严格同步）。应用连 `postgres-rw`（读写）/ `postgres-ro`（recommendation 的只读查询）。
-  选 CNPG 而不是自建 StatefulSet + Patroni，是因为官方 Operator 负责选主、服务端点、PDB、滚动更新与指标，避免在 kind 里再运一套 etcd。例外：CNPG 1.30.2 官方支持 PG 15–18，本仓库继续用 PG 19 镜像（见 [VERSIONS.md](VERSIONS.md)），需在部署时确认实例能起来。
+  选 CNPG 而不是自建 StatefulSet + Patroni，是因为官方 Operator 负责选主、服务端点、PDB、滚动更新与指标，避免在 kind 里再运一套 etcd。例外：CNPG 1.30.2 官方支持矩阵是 PG 15–18，本仓库继续用 PG 19 镜像（见 [VERSIONS.md](VERSIONS.md)）。2026-11-26 已在 kind 上实测：初始化、3 实例流复制（`sync_state=quorum`）、故障切换（19.8s）均成功。
 
 ### Redis
 
@@ -44,12 +44,13 @@ compose 列均为 2026-11-26（Asia/Shanghai）在本仓库环境中实际核对
 
 | 组件 | 指标（抓取方式） | 存活 / 就绪探针 | 内存上限 | PDB | 持久化 | 看板 | 告警组 | 备份 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| PostgreSQL 19 ×3（CloudNativePG） | 📝 CNPG :9187（`cnpg_pg_replication_*`）+ 自定义 `simple_replication`；postgres_exporter 仍指向 `postgres-rw` | 📝 Operator 管理 | 1Gi（request 384Mi） | 📝 CNPG `enablePDB` | 📝 PVC 5Gi ×3 | 📝 高可用 | `postgres`、`ha` | 📝 每日 CronJob，连 `postgres-rw` |
-| RabbitMQ 4.4 ×3（Cluster Operator） | 📝 内置 :15692 | 📝 Operator 管理 | 768Mi（request 384Mi） | 📝 `maxUnavailable: 1` | 📝 PVC | 📝 高可用 / 中间件 | `messaging`、`ha` | ⚠️ 定义随 ConfigMap 下发，可重建 |
-| Kafka 4.3.2 ×3（Strimzi KRaft） | ✅/📝 Strimzi Metrics Reporter :9404 + Kafka Exporter（单 broker 时已验证抓取；3 节点待复验） | 📝 Strimzi | 1Gi（request 640Mi，heap 256–512m） | 📝 Strimzi 自动 | 📝 PVC | 📝 中间件 / 高可用 | `kafka`、`kafka-broker`、`ha` | ➖ 旁路数据，可由 outbox 回放重建（docs/kafka.md） |
-| Redis 8.12 ×6（StatefulSet） | 📝 每 Pod redis_exporter :9121 | 📝 自建探针 | 见清单 | 📝 `maxUnavailable: 1` | 📝 PVC 256Mi ×6 | 📝 高可用 | `ha` | ➖ 缓存；幂等键有 DB 唯一约束兜底 |
-| CloudNativePG Operator | 📝 控制器指标 | 📝 | 见官方清单 | ➖ | ➖ | — | — | ➖ |
-| RabbitMQ Cluster Operator | 📝 | 📝 | 见官方清单 | ➖ | ➖ | — | — | ➖ |
+| PostgreSQL 19 ×3（CloudNativePG） | ✅ CNPG :9187 + 自定义 `simple_replication`；postgres_exporter 指向 `postgres-rw` | ✅ Operator 管理 | 1Gi（request 384Mi） | ✅ CNPG `enablePDB` | ✅ PVC 5Gi ×3 | ✅ 高可用 | `postgres`、`ha` | ✅ 每日 CronJob，连 `postgres-rw` |
+| RabbitMQ 4.4 ×3（Cluster Operator） | ✅ 内置 :15692 | ✅ Operator 管理 | 768Mi（request 384Mi） | ✅ `maxUnavailable: 1` | ✅ PVC | ✅ 高可用 / 中间件 | `messaging`、`ha` | ⚠️ 定义随 ConfigMap 下发，可重建 |
+| Kafka 4.3.2 ×3（Strimzi KRaft） | ✅ Strimzi Metrics Reporter :9404 + Kafka Exporter | ✅ Strimzi | 1Gi（request 640Mi，heap 256–512m） | ✅ Strimzi 自动 | ✅ PVC | ✅ 中间件 / 高可用 | `kafka`、`kafka-broker`、`ha` | ➖ 旁路数据，可由 outbox 回放重建（docs/kafka.md） |
+| Redis 8.12 ×6（StatefulSet） | ✅ 每 Pod redis_exporter :9121 | ✅ | 128Mi（request 48Mi）+ exporter 64Mi | ✅ `maxUnavailable: 1` | ✅ PVC 256Mi ×6 | ✅ 高可用 | `ha` | ➖ 缓存；幂等键有 DB 唯一约束兜底 |
+| CloudNativePG Operator | ✅ 控制器已部署（cnpg-system） | ✅ | 见官方清单 | ➖ | ➖ | — | — | ➖ |
+| RabbitMQ Cluster Operator | ✅ | ✅ | 见官方清单 | ➖ | ➖ | — | — | ➖ |
+| cert-manager 1.21.3 | ✅（Operator 2.20+ 用来签 webhook 证书） | ✅ | 见官方清单 | ➖ | ➖ | — | — | ➖ |
 | Strimzi Cluster Operator | ✅ :8080/metrics | ✅ / ✅ | 384Mi | ➖ | ➖ | — | `kafka-broker`（调和失败、证书将过期） | ➖ |
 | APISIX 3.21（standalone） | ✅ prometheus 插件 :9091 | ✅ / ✅ | 512Mi | ➖ 单副本（演示） | ➖ 无状态（路由在 ConfigMap） | ✅ 中间件 | `gateway` | ➖ |
 | Istio 1.32 istiod | ✅ :15014 | ➖ 上游只有 readiness / ✅ | 1Gi | ➖ istioctl 默认 | ➖ | ✅ 中间件（网格 5xx、熔断） | `istio` | ➖ |
@@ -90,7 +91,7 @@ box：8 CPU、15 GB 内存、无 swap。compose 与 kind **不要同时运行**�
 
 compose 侧已按实测下调：RabbitMQ 每节点 512m，Kafka 每节点 768m（heap 256–384m），Redis `maxmemory 64mb`。不要在同一台机器上再拉起 kind。
 
-K8S 侧（清单中的 request，部署时若 Pending 再下调并回写本段）：CNPG 每实例 384Mi、RabbitMQ 384Mi、Kafka 640Mi、Redis 6 个 Pod 外加 Operator / Istio / Prometheus / 应用。3 个 worker 共享同一台宿主机的 15 GB，request 之和必须留出 kubelet / 控制面余量；演练前先看 `kubectl describe node` 的 Allocatable 与实际可用。若调度不下去，优先降低 Kafka / CNPG 的 limit、再降低 request，并在本节记录实际采用值。不要把 Pending 的集群写成演练成功。
+K8S 侧实际采用的 request（2026-11-26 部署时未再下调，3 worker + 全部工作负载跑起来后 box 仍剩约 5.9 GiB available，演练期间也没有 Pending）：CNPG 每实例 384Mi、RabbitMQ 384Mi、Kafka 640Mi、Redis 每 Pod 48Mi + exporter 16Mi，外加 Operator / Istio / Prometheus / 应用 / cert-manager。3 个 worker 共享同一台宿主机的 15 GB。
 
 ## 依赖重启 / 重建后的自愈（本轮回归中发现并修复）
 
@@ -111,6 +112,6 @@ Go（pgxpool 定期健康检查）、Node（pg Pool 丢弃出错连接）与 Pyt
 - **PVC 容量告警**：kind 的 local-path 卷不提供 `kubelet_volume_stats_*`，`KubePersistentVolumeFillingUp` 只经 promtool 单元测试验证，无法在本集群实测。
 - **备份**：只做了逻辑备份，与数据库在同一存储；未做 WAL 归档 / 时间点恢复与异地副本。compose 备份经当前 Patroni 主库；K8S 经 `postgres-rw`。
 - **compose 中 loki / tempo / otel-collector** 无容器级健康检查（见上）。
-- **K8S 数据层集群** 的部署、CNPG×PG19 兼容性与故障演练数字在跑通前不记入「已验证」。
+- **cert-manager** 仅为满足 RabbitMQ Cluster Operator 2.20+ 的 webhook 证书要求而安装，本仓库没有其它 Certificate。
 
 告警规则与处置：[runbooks/alerts.md](runbooks/alerts.md)；故障演练：[runbooks/ha-failover.md](runbooks/ha-failover.md)；版本来源：[VERSIONS.md](VERSIONS.md)。

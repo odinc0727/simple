@@ -8,7 +8,7 @@
 
 | 目录 | 内容 | 官方文档 |
 |---|---|---|
-| `kind/cluster.yaml` | 单节点集群；kube-proxy **nftables** 模式；端口映射 18080→APISIX(30080)、19090→Prometheus(30090)、13000→Grafana(30300) | https://kind.sigs.k8s.io/docs/user/configuration/ |
+| `kind/cluster.yaml` | 1 控制面 + 3 worker；kube-proxy **nftables** 模式；端口映射 18080→APISIX(30080)、19090→Prometheus(30090)、13000→Grafana(30300) | https://kind.sigs.k8s.io/docs/user/configuration/ |
 | `istio/istio-operator.yaml` | istioctl 安装：minimal（仅 istiod）、JSON 访问日志、指标合并、原生 sidecar、**原生 nftables**、proxyStatsMatcher | https://istio.io/latest/docs/setup/install/istioctl/ |
 | `prometheus/values.yaml` | prometheus-community/prometheus chart 值（按注解抓取 + 抓取 Istio 合并指标） | https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus |
 | `base/` | 命名空间（`simple` 开启 sidecar 注入）、PostgreSQL/RabbitMQ 单实例 StatefulSet、迁移 Job、10 个应用 | https://kubectl.docs.kubernetes.io/references/kustomize/ |

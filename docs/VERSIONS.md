@@ -128,5 +128,5 @@
 | Apache Kafka（仅 K8S） | 4.3.2（Strimzi 1.3.1 管理） | 4.4.0（compose 使用） | Strimzi 1.3.1（核实时最新）支持的最高 Kafka 为 4.3.2；等 Strimzi 支持 4.4 后把 `kafka.yaml` 的 version / metadataVersion 一起升级 |
 | librabbitmq（payment-adapter） | 0.15（Debian trixie） | 0.18.1 | 使用发行版包避免自行编译；用到的 API（confirm select、basic.publish、heartbeat）在 0.15 中均已提供 |
 | Istio 安装方式 | istioctl 1.32.0（IstioOperator 文件） | Helm chart | 官方 Helm 仓库索引与 OCI 仓库在核实时（2026-11-25）尚无 1.32.0 chart |
-| CloudNativePG 官方支持的 PostgreSQL | 本仓库 PG **19** 镜像跑在 CNPG **1.30.2** 上 | CNPG 1.30.x 文档写明支持 PG 15–18；PG 19 支持从 1.31.0-rc1 起 | 应用栈统一 PG 19。1.30.2 是核实时（2026-11-26）的最新稳定版；是否能管 PG 19 实例须在 kind 上实测，若不行再改用 1.31.0-rc1 或把镜像降到 PG 18，并回写本行。 |
+| CloudNativePG 官方支持的 PostgreSQL | 本仓库 PG **19** 镜像跑在 CNPG **1.30.2** 上 | CNPG 1.30.x 文档写明支持 PG 15–18；PG 19 支持从 1.31.0-rc1 起 | 应用栈统一 PG 19。1.30.2 是核实时（2026-11-26）的最新稳定版。已在 kind 上实测初始化、3 实例流复制（quorum）、主库故障切换（19.8s）成功；待 1.31 正式版发布后再去掉本例外说明。 |
 
