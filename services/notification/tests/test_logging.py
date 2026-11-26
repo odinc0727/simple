@@ -3,6 +3,8 @@
 在服务镜像内运行（依赖 requirements.txt 中的包）：
   docker run --rm -v "$PWD/services/notification/tests:/app/tests:ro" simple/notification:dev \
     python -m unittest discover -s tests -v
+参考：unittest https://docs.python.org/3/library/unittest.html
+      OpenTelemetry Python https://opentelemetry.io/docs/languages/python/
 """
 
 from __future__ import annotations

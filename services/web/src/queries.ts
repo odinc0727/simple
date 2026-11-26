@@ -1,3 +1,8 @@
+/**
+ * 前端用到的全部 GraphQL 操作（与 services/bff 的 schema 对应），集中定义便于检索与类型对照。
+ * 参考：gql 与查询 https://www.apollographql.com/docs/react/data/queries
+ *       GraphQL 查询语言 https://graphql.org/learn/queries/
+ */
 import { gql } from '@apollo/client';
 
 export const CUSTOMERS = gql`

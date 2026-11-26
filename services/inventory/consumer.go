@@ -1,3 +1,15 @@
+// consumer.go —— inventory 的 RabbitMQ 事件消费与后台任务
+//
+//   - orderEventConsumer：order.created → 确认预占；order.cancelled → 释放预占。
+//     先在同一事务里写 inventory_svc.inbox（event_id 唯一）再改库存，重复投递时直接 ack（幂等消费者）。
+//   - runExpiryJob：定期 CALL inventory_svc.release_expired_reservations 释放超时预占（补偿兜底），结果写 ops.jobs。
+//
+// 参考：
+//   amqp091-go https://pkg.go.dev/github.com/rabbitmq/amqp091-go
+//   RabbitMQ 消费者确认 https://www.rabbitmq.com/docs/confirms
+//   pgx 事务 https://pkg.go.dev/github.com/jackc/pgx/v5#hdr-Transactions
+//   幂等消费者 https://microservices.io/patterns/communication-style/idempotent-consumer.html
+
 package main
 
 import (

@@ -1,3 +1,13 @@
+// payment_consumer.go —— order 消费支付结果事件（payment.succeeded / payment.failed）
+//
+// 支付成功 → 订单置为 paid；支付失败 → 取消订单并经 outbox 发出 order.cancelled（触发库存释放，见 docs/runbooks/compensation.md）。
+// 先写 order_svc.inbox（event_id 唯一）再改订单状态，同一事务提交，重复投递安全。
+//
+// 参考：
+//   amqp091-go https://pkg.go.dev/github.com/rabbitmq/amqp091-go
+//   RabbitMQ 消费者确认 https://www.rabbitmq.com/docs/confirms
+//   Transactional Outbox https://microservices.io/patterns/data/transactional-outbox.html
+
 package main
 
 import (

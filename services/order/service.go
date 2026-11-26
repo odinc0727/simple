@@ -1,3 +1,19 @@
+// service.go —— 下单核心流程（gRPC 与 HTTP/JSON 两个入口共用 orderService）
+//
+// PlaceOrder：
+//  1. quote：调 pricing（bRPC）算价，失败时降级为原价（order_degraded_total{reason="pricing_unavailable"}）
+//  2. assessRisk：调 risk（bRPC），不可用时 fail-open 放行（order_degraded_total{reason="risk_unavailable"}）
+//  3. reserve：调 inventory 按最近仓库预占
+//  4. SELECT order_svc.place_order(...)：同一事务写订单与 outbox（Idempotency-Key 去重，重放时释放本次预占）
+//  5. 落库失败 → compensate 释放预占（Saga 补偿）
+// mapDBErr 把 PostgreSQL SQLSTATE 映射为 gRPC 状态码。
+//
+// 参考：
+//   gRPC 状态码 https://grpc.io/docs/guides/status-codes/
+//   Saga https://microservices.io/patterns/data/saga.html
+//   PostgreSQL 错误码 https://www.postgresql.org/docs/current/errcodes-appendix.html
+//   pgx https://pkg.go.dev/github.com/jackc/pgx/v5
+
 package main
 
 import (

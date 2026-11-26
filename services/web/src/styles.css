@@ -1,3 +1,7 @@
+/*
+ * 页面样式（纯 CSS，无框架）：三栏网格（商品 / 购物车 / 订单），中文字体回退链。
+ * 参考：CSS Grid https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_grid_layout
+ */
 :root { font-family: system-ui, "PingFang SC", "Microsoft YaHei", sans-serif; color: #1f2328; background: #f6f8fa; }
 main { max-width: 1400px; margin: 0 auto; padding: 16px; }
 header { display: flex; justify-content: space-between; align-items: center; }
