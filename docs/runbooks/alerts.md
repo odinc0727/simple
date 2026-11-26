@@ -213,7 +213,9 @@ PVC 剩余空间 < 10%。扩容 PVC（StorageClass 需 `allowVolumeExpansion`）
 ### KubePersistentVolumeClaimNotBound
 PVC 未绑定：StorageClass 不存在或无可用 PV。`kubectl describe pvc`。
 
-## ha —— 高可用（集群成员、主节点、故障切换）
+## ha
+
+高可用（集群成员、主节点、故障切换）。
 
 各集群的拓扑、切换机制与实测切换耗时见 [ha-failover.md](ha-failover.md) 与 [docs/middleware.md](../middleware.md)。
 

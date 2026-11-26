@@ -225,7 +225,7 @@ class K8s:
                      "--dry-run=client", "-o", "yaml")
         self.kc("apply", "-f", "-", stdin=cm)
         name = f"k6-drill-{run_id.lower()}"
-        script = (f"k6 run --quiet --no-summary -e RATE={rate} -e DURATION={duration}s -e RUN_ID={run_id} "
+        script = (f"k6 run --quiet -e RATE={rate} -e DURATION={duration}s -e RUN_ID={run_id} "
                   "-e BASE_URL=http://order:8080 -e BFF_URL=http://bff:4000 --out json=/out/k6.json /scripts/ha-drill.js; "
                   "echo $? > /out/rc; sleep 3600")
         pod = {
