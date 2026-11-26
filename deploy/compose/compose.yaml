@@ -99,6 +99,7 @@ services:
       DB_PASSWORD_PAYMENT_SVC: ${DB_PASSWORD_PAYMENT_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_RECOMMENDATION_SVC: ${DB_PASSWORD_RECOMMENDATION_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_ANALYTICS_SVC: ${DB_PASSWORD_ANALYTICS_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_POSTGRES_EXPORTER: ${DB_PASSWORD_POSTGRES_EXPORTER:?run scripts/gen-secrets.py first}
     volumes:
       - ../../db/migrations:/migrations:ro
       - ../../scripts/migrate.sh:/migrate.sh:ro
@@ -481,7 +482,55 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # TSDB 持久化：down / up 后历史指标仍在（down -v 才清空）
+      - promdata:/prometheus
     ports: ["127.0.0.1:9090:9090"]
+    healthcheck:
+      # 镜像内无 curl / wget；用自带的 promtool 检查就绪接口
+      #   https://prometheus.io/docs/prometheus/latest/management_api/#readiness-check
+      test: ["CMD", "promtool", "check", "ready", "--url=http://localhost:9090"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  # ---------------------------------------------------------------------------
+  # 告警通知：Prometheus → Alertmanager → alert-sink（本地 webhook 接收端，打印并保存收到的告警）
+  #   Alertmanager UI http://localhost:9093   alert-sink http://localhost:9096/alerts
+  #   演练：scripts/alerts-drill.sh compose
+  # ---------------------------------------------------------------------------
+  alertmanager:
+    logging: *default-logging
+    image: prom/alertmanager:v0.35.1
+    profiles: ["obs"]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager       # 静默与通知日志（nflog）持久化
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanagerdata:/alertmanager
+    ports: ["127.0.0.1:9093:9093"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:9093/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    depends_on: [alert-sink]
+
+  alert-sink:
+    logging: *default-logging
+    image: python:3.15.2-slim-trixie
+    profiles: ["obs"]
+    command: ["python", "-u", "/app/alert_sink.py"]
+    user: "65534:65534"
+    read_only: true
+    volumes:
+      - ../../tools/alert-sink:/app:ro
+    ports: ["127.0.0.1:9096:8080"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
   grafana:
     logging: *default-logging
@@ -499,12 +548,29 @@ services:
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus, tempo, loki]
 
+  # Kafka 消费组 lag / 主题 offset 指标（与 Strimzi 内置的 Kafka Exporter 是同一项目，指标同名，告警规则通用）
+  #   https://github.com/danielqsj/kafka_exporter
+  kafka-exporter:
+    logging: *default-logging
+    image: danielqsj/kafka-exporter:v1.11.0
+    profiles: ["obs"]
+    command: ["--kafka.server=kafka:9092", "--topic.filter=simple\\..*", "--group.filter=.*"]
+    restart: unless-stopped   # Kafka 未就绪时 exporter 启动即退出，靠重启等待
+    depends_on:
+      kafka: { condition: service_healthy }
+
   postgres-exporter:
     logging: *default-logging
     image: prometheuscommunity/postgres-exporter:v0.21.1
     profiles: ["obs"]
+    # 以最小权限角色 postgres_exporter（pg_monitor，迁移 0015）连接，而不是超级用户
+    #   环境变量：https://github.com/prometheus-community/postgres_exporter#environment-variables
     environment:
-      DATA_SOURCE_NAME: postgresql://postgres:${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}@postgres:5432/simple?sslmode=disable
+      DATA_SOURCE_URI: postgres:5432/simple?sslmode=disable
+      DATA_SOURCE_USER: postgres_exporter
+      DATA_SOURCE_PASS: ${DB_PASSWORD_POSTGRES_EXPORTER:?run scripts/gen-secrets.py first}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
 
   # ---------------------------------------------------------------------------
   # 链路与日志（--profile obs）
@@ -551,3 +617,5 @@ volumes:
   kafkadata: {}
   tempodata: {}
   lokidata: {}
+  promdata: {}
+  alertmanagerdata: {}

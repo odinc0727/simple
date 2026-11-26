@@ -1,0 +1,26 @@
+# =============================================================================
+# Alertmanager 配置（compose 环境）。与 K8S 版（deploy/k8s/prometheus/values.yaml 的 alertmanager.config）保持一致
+#   配置文档：https://prometheus.io/docs/alerting/latest/configuration/
+#   接收端：alert-sink（tools/alert-sink/alert_sink.py），GET http://localhost:9096/alerts 查看收到的通知
+# 生产环境把 receiver 换成真实渠道（邮件 / Slack / PagerDuty / webhook 到工单系统），凭据放 Secret / *_file 引用
+# =============================================================================
+route:
+  receiver: alert-sink
+  # compose 的对象标签是 service（K8S 是 namespace / app）
+  group_by: [alertname, service, queue, consumergroup]
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 4h
+
+receivers:
+  - name: alert-sink
+    webhook_configs:
+      - url: http://alert-sink:8080/alerts
+        send_resolved: true
+
+# 同一服务已有 critical 告警时压制其 warning（如 ServiceDown 时不再报其错误率）
+#   https://prometheus.io/docs/alerting/latest/configuration/#inhibit_rule
+inhibit_rules:
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [service]

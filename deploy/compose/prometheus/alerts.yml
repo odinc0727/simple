@@ -1,42 +1,282 @@
 # =============================================================================
-# 告警规则（compose 环境只在 Prometheus UI 的 Alerts 页查看；集群环境接 Alertmanager）
-# 规则文档：https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+# compose 环境告警规则（Prometheus 规则文件；Alertmanager → alert-sink 送达，见 compose.yaml 的 obs profile）
+#   规则语法：    https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+#   校验 / 单测：  promtool check rules / promtool test rules（scripts/ci/check-alerts.sh，单测见 alerts.test.yml）
+#   处置手册：     每条告警的 annotations.runbook 指向 docs/runbooks/alerts.md 中同名小节
+#
+# 与 K8S 版（deploy/k8s/monitoring/alerts.yml）同步：本文件的每个分组在 K8S 版中都有同名分组，且告警名集合完全一致
+#   （scripts/ci/check-alerts.sh 校验）；表达式标签不同 —— compose 用静态抓取目标上的 service 标签，K8S 用 Pod 标签 app。
+#   K8S 独有分组：kafka-broker / gateway / istio / kubernetes（compose 没有 APISIX、Istio、kube-state-metrics）。
+# 演示环境 for 时长较短（1–5 分钟）便于演练；生产按 SLO 加长。
 # =============================================================================
 groups:
-  - name: simple
+  # ---------------------------------------------------------------------------
+  # 业务服务：存活、错误率、延迟
+  # ---------------------------------------------------------------------------
+  - name: services
     rules:
-      - alert: OutboxBacklog
-        expr: outbox_oldest_pending_age_seconds > 30
+      - alert: ServiceDown
+        # 静态抓取目标失败（容器停止 / 崩溃 / 指标端口不可达）
+        expr: up == 0
         for: 1m
-        labels: { severity: warning }
-        annotations:
-          summary: "outbox 最老待投递消息已等待 {{ $value }}s（RabbitMQ 不可用或 relay 卡住？）"
-      - alert: OutboxKafkaBacklog
-        expr: outbox_kafka_oldest_pending_age_seconds > 120
-        for: 2m
-        labels: { severity: warning }   # 旁路：不影响下单，告警级别低于 OutboxBacklog
-        annotations:
-          summary: "订单事件 {{ $value }}s 未写入 Kafka（Kafka 不可用？）；outbox 行在此期间无法归档"
-      - alert: OutboxDeadMessages
-        expr: outbox_messages{status="dead"} > 0
         labels: { severity: critical }
         annotations:
-          summary: "存在超过重试上限的 outbox 消息，需要人工处理"
-      - alert: DeadLetterQueueNotEmpty
-        expr: sum by (queue) (rabbitmq_queue_messages{queue=~".*\\.dlq"}) > 0
-        for: 1m
+          summary: "{{ $labels.job }}/{{ $labels.instance }} 指标抓取失败"
+          description: "Prometheus 连续 1 分钟无法抓取 {{ $labels.instance }}（service={{ $labels.service }}）。"
+          runbook: docs/runbooks/alerts.md#servicedown
+      - alert: GrpcServerErrorRate
+        # 只统计“服务端故障”类状态码；业务性拒绝（库存不足 FailedPrecondition、参数错误等）不算
+        #   状态码语义：https://grpc.io/docs/guides/status-codes/
+        expr: |
+          sum by (service) (rate(grpc_server_handling_seconds_count{code=~"Unknown|Internal|Unavailable|DeadlineExceeded|DataLoss|Unimplemented"}[5m]))
+            / sum by (service) (rate(grpc_server_handling_seconds_count[5m])) > 0.05
+        for: 2m
         labels: { severity: warning }
         annotations:
-          summary: "死信队列 {{ $labels.queue }} 有 {{ $value }} 条消息"
+          summary: "{{ $labels.service }} gRPC 服务端错误率 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#grpcservererrorrate
+      - alert: GrpcServerLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(grpc_server_handling_seconds_bucket[5m]))) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} gRPC p95 = {{ $value | humanizeDuration }}（> 500ms）"
+          runbook: docs/runbooks/alerts.md#grpcserverlatencyhigh
+      - alert: BrpcServerErrorRate
+        # bRPC（C++ 服务）bvar：rpc_server_<port>_error 为累计错误数，rpc_server_<port>_<method>_count 为累计请求数
+        #   https://brpc.apache.org/docs/bvar/bvar/
+        expr: |
+          sum by (service) (rate({__name__=~"rpc_server_[0-9]+_error"}[5m]))
+            / sum by (service) (rate({__name__=~"rpc_server_[0-9]+_simple_.+_count"}[5m])) > 0.05
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} bRPC 错误率 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#brpcservererrorrate
+      - alert: GraphQLErrorRate
+        # envelop 插件计数：https://the-guild.dev/graphql/envelop/plugins/use-prometheus
+        expr: |
+          sum by (service) (rate(graphql_envelop_error_result[5m]))
+            / sum by (service) (rate(graphql_envelop_request[5m])) > 0.05
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "BFF GraphQL 错误率 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#graphqlerrorrate
+      - alert: GraphQLLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(graphql_yoga_http_duration_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "BFF GraphQL HTTP p95 = {{ $value | humanizeDuration }}（> 1s）"
+          runbook: docs/runbooks/alerts.md#graphqllatencyhigh
       - alert: OrderDegradationHigh
+        # 下单时风控 / 定价等依赖失败而走降级路径的比例
         expr: sum(rate(order_degraded_total[1m])) / clamp_min(sum(rate(order_place_total[1m])), 1) > 0.1
         for: 1m
         labels: { severity: warning }
         annotations:
-          summary: "超过 10% 的订单发生计价降级"
-      - alert: ServiceDown
-        expr: up == 0
-        for: 30s
+          summary: "下单降级比例 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#orderdegradationhigh
+
+  # ---------------------------------------------------------------------------
+  # 消息链路：outbox、RabbitMQ 队列与死信
+  #   RabbitMQ 指标（rabbitmq_prometheus 插件，/metrics/per-object）：https://www.rabbitmq.com/docs/prometheus
+  # ---------------------------------------------------------------------------
+  - name: messaging
+    rules:
+      - alert: OutboxBacklog
+        expr: max by (service) (outbox_oldest_pending_age_seconds) > 30
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} outbox 最老待发布消息已等待 {{ $value | humanizeDuration }}（RabbitMQ 不可用？）"
+          runbook: docs/runbooks/alerts.md#outboxbacklog
+      - alert: OutboxKafkaBacklog
+        expr: max by (service) (outbox_kafka_oldest_pending_age_seconds) > 120
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} outbox → Kafka 旁路积压 {{ $value | humanizeDuration }}"
+          runbook: docs/runbooks/alerts.md#outboxkafkabacklog
+      - alert: OutboxDeadMessages
+        expr: max by (service) (outbox_messages{status="dead"}) > 0
         labels: { severity: critical }
         annotations:
-          summary: "{{ $labels.job }}/{{ $labels.instance }} 抓取失败"
+          summary: "{{ $labels.service }} 有 {{ $value }} 条 outbox 消息超过重试上限（dead），事件未送达"
+          runbook: docs/runbooks/alerts.md#outboxdeadmessages
+      - alert: DeadLetterQueueNotEmpty
+        expr: sum by (queue) (rabbitmq_queue_messages{queue=~".*\\.dlq"}) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "死信队列 {{ $labels.queue }} 有 {{ $value }} 条消息"
+          runbook: docs/runbooks/alerts.md#deadletterqueuenotempty
+      - alert: UnroutedMessages
+        # simple.events 的 alternate-exchange 兜底队列：有消息说明发布了没有任何绑定的 routing key（拓扑缺失 / 拼写错误）
+        #   https://www.rabbitmq.com/docs/ae
+        expr: sum(rabbitmq_queue_messages{queue="simple.events.unrouted"}) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} 条消息无法路由（进入 simple.events.unrouted）"
+          runbook: docs/runbooks/alerts.md#unroutedmessages
+      - alert: RabbitMQQueueBacklog
+        expr: sum by (queue) (rabbitmq_queue_messages_ready{queue!~".*\\.dlq"}) > 1000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "队列 {{ $labels.queue }} 积压 {{ $value }} 条待消费消息"
+          runbook: docs/runbooks/alerts.md#rabbitmqqueuebacklog
+      - alert: RabbitMQQueueNoConsumers
+        # 排除 DLQ 与备用交换机的兜底队列（设计上就没有消费者）
+        expr: sum by (queue) (rabbitmq_queue_consumers{queue!~".*\\.dlq|simple\\.events\\.unrouted"}) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "队列 {{ $labels.queue }} 没有消费者"
+          runbook: docs/runbooks/alerts.md#rabbitmqqueuenoconsumers
+      - alert: RabbitMQResourceAlarm
+        # 内存 / 磁盘水位告警触发后 broker 会阻塞所有发布者：https://www.rabbitmq.com/docs/alarms
+        expr: max(rabbitmq_alarms_memory_used_watermark) > 0 or max(rabbitmq_alarms_free_disk_space_watermark) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "RabbitMQ 资源水位告警，发布被阻塞"
+          runbook: docs/runbooks/alerts.md#rabbitmqresourcealarm
+      - alert: RabbitMQDown
+        expr: absent(rabbitmq_identity_info)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "RabbitMQ 指标消失（broker 不可用或抓取失败）"
+          runbook: docs/runbooks/alerts.md#rabbitmqdown
+
+  # ---------------------------------------------------------------------------
+  # Kafka（kafka-exporter 容器，与 Strimzi 内置的 Kafka Exporter 同一项目、同名指标）
+  #   Kafka Exporter 指标：https://github.com/danielqsj/kafka_exporter#metrics
+  # ---------------------------------------------------------------------------
+  - name: kafka
+    rules:
+      - alert: KafkaConsumerLagHigh
+        expr: sum by (consumergroup, topic) (kafka_consumergroup_lag) > 100
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "消费组 {{ $labels.consumergroup }} 在 {{ $labels.topic }} 上落后 {{ $value }} 条"
+          runbook: docs/runbooks/alerts.md#kafkaconsumerlaghigh
+      - alert: KafkaBrokersDown
+        expr: max(kafka_brokers) < 1 or absent(kafka_brokers)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Kafka 无可用 broker（或 Kafka Exporter 不可用）"
+          runbook: docs/runbooks/alerts.md#kafkabrokersdown
+      - alert: KafkaUnderReplicatedPartitions
+        expr: sum(kafka_topic_partition_under_replicated_partition) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} 个分区副本不足"
+          runbook: docs/runbooks/alerts.md#kafkaunderreplicatedpartitions
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL（postgres_exporter）
+  #   指标说明：https://github.com/prometheus-community/postgres_exporter
+  #   统计视图：https://www.postgresql.org/docs/current/monitoring-stats.html
+  # ---------------------------------------------------------------------------
+  - name: postgres
+    rules:
+      - alert: PostgresDown
+        expr: max(pg_up) == 0 or absent(pg_up)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "PostgreSQL 不可达（postgres_exporter pg_up=0 或 exporter 不可用）"
+          runbook: docs/runbooks/alerts.md#postgresdown
+      - alert: PostgresConnectionsHigh
+        expr: sum(pg_stat_database_numbackends) / max(pg_settings_max_connections) > 0.8
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL 连接使用率 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#postgresconnectionshigh
+      - alert: PostgresDeadlocks
+        expr: sum(increase(pg_stat_database_deadlocks[5m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "5 分钟内发生 {{ $value }} 次死锁"
+          runbook: docs/runbooks/alerts.md#postgresdeadlocks
+      - alert: PostgresLongTransaction
+        expr: max(pg_stat_activity_max_tx_duration) > 300
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "存在运行 {{ $value | humanizeDuration }} 的事务（阻塞 vacuum、持有锁）"
+          runbook: docs/runbooks/alerts.md#postgreslongtransaction
+      - alert: PostgresLockWaitsHigh
+        # pg_locks_count 按 mode 统计已授予与等待中的锁；大量锁通常意味着锁竞争或长事务
+        expr: sum(pg_locks_count) > 500
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL 当前持有 / 等待 {{ $value }} 个锁"
+          runbook: docs/runbooks/alerts.md#postgreslockwaitshigh
+      - alert: PostgresDeadTuplesHigh
+        expr: |
+          max by (datname, schemaname, relname) (pg_stat_user_tables_n_dead_tup) > 10000
+            and max by (datname, schemaname, relname) (pg_stat_user_tables_n_dead_tup
+                  / clamp_min(pg_stat_user_tables_n_live_tup + pg_stat_user_tables_n_dead_tup, 1)) > 0.2
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.schemaname }}.{{ $labels.relname }} 死元组 {{ $value }}（autovacuum 跟不上？）"
+          runbook: docs/runbooks/alerts.md#postgresdeadtupleshigh
+      - alert: PostgresReplicationLag
+        # 当前单实例无副本，规则不会触发；接入 CloudNativePG 等主从部署后自动生效
+        expr: max(pg_replication_lag_seconds and on() (pg_replication_is_replica == 1)) > 30
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "PostgreSQL 副本延迟 {{ $value | humanizeDuration }}"
+          runbook: docs/runbooks/alerts.md#postgresreplicationlag
+
+  # ---------------------------------------------------------------------------
+  # 可观测性自身：Prometheus / Alertmanager / Collector / Tempo / Loki
+  # ---------------------------------------------------------------------------
+  - name: observability
+    rules:
+      - alert: PrometheusRuleEvaluationFailures
+        expr: increase(prometheus_rule_evaluation_failures_total[5m]) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "规则组 {{ $labels.rule_group }} 评估失败（告警可能失效）"
+          runbook: docs/runbooks/alerts.md#prometheusruleevaluationfailures
+      - alert: AlertmanagerNotificationsFailing
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[5m])) > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "Alertmanager 向 {{ $labels.integration }} 发送通知失败"
+          runbook: docs/runbooks/alerts.md#alertmanagernotificationsfailing
+      - alert: OtelCollectorExportFailures
+        expr: sum by (exporter) (rate({__name__=~"otelcol_exporter_send_failed_(spans|log_records|metric_points)(_total)?"}[5m])) > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "OTel Collector 导出器 {{ $labels.exporter }} 持续发送失败"
+          runbook: docs/runbooks/alerts.md#otelcollectorexportfailures
+      - alert: OtelCollectorQueueNearFull
+        # 导出队列（sending_queue）将满：后端变慢 / 不可用，满了以后新数据被丢弃
+        #   https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md
+        expr: max by (exporter) (otelcol_exporter_queue_size / otelcol_exporter_queue_capacity) > 0.8
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "OTel Collector 导出器 {{ $labels.exporter }} 队列使用 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#otelcollectorqueuenearfull
+      - alert: TelemetryBackendDown
+        expr: absent(up{service="tempo"} == 1) or absent(up{service="loki"} == 1)
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Tempo 或 Loki 不可用（链路 / 日志查询失效）"
+          runbook: docs/runbooks/alerts.md#telemetrybackenddown
