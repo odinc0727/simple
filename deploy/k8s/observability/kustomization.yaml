@@ -21,3 +21,4 @@ configMapGenerator:
     files:
       - overview.json=../../compose/grafana/dashboards/overview.json
       - middleware.json=../../compose/grafana/dashboards/middleware.json
+      - ha.json=../../compose/grafana/dashboards/ha.json
