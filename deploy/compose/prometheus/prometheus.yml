@@ -75,14 +75,53 @@ scrape_configs:
   # https://www.rabbitmq.com/docs/prometheus
   - job_name: rabbitmq
     metrics_path: /metrics/per-object
+    # 3 个节点逐个抓取（每个节点只报告本节点上的 leader 队列等指标；集群级指标在任一节点上都有）
     static_configs:
-      - targets: ["rabbitmq:15692"]
+      - targets: ["rabbitmq-0:15692", "rabbitmq-1:15692", "rabbitmq-2:15692"]
 
   # PostgreSQL：postgres_exporter https://github.com/prometheus-community/postgres_exporter
   - job_name: postgres
     static_configs:
       - targets: ["postgres-exporter:9187"]
         labels: { service: postgres-exporter }
+
+  # Patroni REST API 内置 /metrics：patroni_primary / patroni_replica / patroni_sync_standby、
+  #   patroni_postgres_running、patroni_xlog_*（复制位置）、patroni_postgres_timeline（每次故障切换 +1）
+  #   https://patroni.readthedocs.io/en/latest/rest_api.html#monitoring-endpoint
+  - job_name: patroni
+    static_configs:
+      - targets: ["pg-0:8008", "pg-1:8008", "pg-2:8008"]
+        labels: { service: patroni }
+
+  # HAProxy 内置 Prometheus 导出器：后端节点 UP/DOWN（haproxy_server_status）、切换次数、连接数
+  #   https://docs.haproxy.org/3.4/management.html#prometheus-exporter
+  - job_name: haproxy
+    static_configs:
+      - targets: ["haproxy:8404"]
+        labels: { service: haproxy }
+
+  # Redis：redis_exporter 的多目标模式 —— 一个 exporter，Prometheus 把每个节点地址作为 target 参数传给 /scrape。
+  #   某节点宕机时只有它的 redis_up=0，不影响其它节点的指标。
+  #   https://github.com/oliver006/redis_exporter#prometheus-configuration-to-scrape-multiple-redis-hosts
+  - job_name: redis
+    metrics_path: /scrape
+    static_configs:
+      - targets: ["redis://redis-0:6379", "redis://redis-1:6379", "redis://redis-2:6379",
+                  "redis://redis-3:6379", "redis://redis-4:6379", "redis://redis-5:6379"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        regex: redis://([^:]+):.*
+        target_label: instance
+      - target_label: __address__
+        replacement: redis-exporter:9121
+
+  # exporter 自身的指标
+  - job_name: redis-exporter
+    static_configs:
+      - targets: ["redis-exporter:9121"]
+        labels: { service: redis-exporter }
 
   - job_name: prometheus
     static_configs:
