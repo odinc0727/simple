@@ -61,37 +61,138 @@ x-otel-http-env: &otel-http-env
   OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
   OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-false}
 
+x-patroni: &pg
+  logging: *default-logging
+  image: simple/patroni:19-4.1.5
+  mem_limit: 1g
+  restart: unless-stopped
+  stop_grace_period: 30s
+  depends_on:
+    etcd-0: { condition: service_healthy }
+    etcd-1: { condition: service_healthy }
+    etcd-2: { condition: service_healthy }
+  healthcheck:
+    # /health：PostgreSQL 在运行（主或副本）即 200 https://patroni.readthedocs.io/en/latest/rest_api.html#health-check-endpoints
+    test: ["CMD", "curl", "-fsS", "http://localhost:8008/health"]
+    interval: 3s
+    timeout: 3s
+    retries: 60
+
+x-patroni-env: &pg-env
+  PATRONI_SUPERUSER_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}
+  PATRONI_REWIND_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}
+  PATRONI_REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?run scripts/gen-secrets.py first}
+  PATRONI_RESTAPI_USERNAME: patroni
+  PATRONI_RESTAPI_PASSWORD: ${PATRONI_RESTAPI_PASSWORD:?run scripts/gen-secrets.py first}
+
 services:
-  postgres:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 高可用：Patroni（3 节点：1 主 + 2 副本，同步复制 1 个）+ etcd（3 节点 DCS）+ HAProxy 入口
+  #   应用仍连 postgres:5432（HAProxy 网络别名）→ 始终是当前主库；postgres:5433 → 只读副本。
+  #   切换：主库失联 > ttl(20s) 后由同步副本接任；HAProxy 2s × 2 次检查后改道并切断旧连接。
+  #   演练与实测：docs/runbooks/ha-failover.md；方案取舍：docs/middleware.md
+  #   Patroni https://patroni.readthedocs.io/en/latest/  etcd https://etcd.io/docs/v3.7/op-guide/clustering/
+  # ---------------------------------------------------------------------------
+  etcd-0: &etcd
     logging: *default-logging
-    build: ../../docker/postgres
-    image: simple/postgres:19-postgis3.7-pgvector0.8.7
-    mem_limit: 2g
+    image: quay.io/coreos/etcd:v3.7.4
+    mem_limit: 128m
     restart: unless-stopped
-    environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/gen-secrets.py first}   # 只在数据卷首次初始化时生效
-      POSTGRES_DB: simple
-    command:
-      - postgres
-      - -c
-      - shared_preload_libraries=pg_stat_statements
-      - -c
-      - max_connections=300
-      - -c
-      - log_min_duration_statement=200   # 慢 SQL 日志（毫秒）
-    ports: ["127.0.0.1:5432:5432"]
-    volumes: [pgdata:/var/lib/postgresql]
+    entrypoint: ["/usr/local/bin/etcd"]
+    environment: &etcd-env
+      ETCD_NAME: etcd-0
+      ETCD_DATA_DIR: /etcd-data
+      ETCD_LISTEN_PEER_URLS: http://0.0.0.0:2380
+      ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd-0:2380
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd-0:2379
+      ETCD_INITIAL_CLUSTER: etcd-0=http://etcd-0:2380,etcd-1=http://etcd-1:2380,etcd-2=http://etcd-2:2380
+      ETCD_INITIAL_CLUSTER_STATE: new
+      ETCD_INITIAL_CLUSTER_TOKEN: simple-etcd
+    volumes: ["etcd-0-data:/etcd-data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d simple"]
+      # 镜像为 distroless，无 shell；直接调用自带的 etcdctl
+      test: ["CMD", "/usr/local/bin/etcdctl", "endpoint", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  etcd-1:
+    <<: *etcd
+    environment:
+      <<: *etcd-env
+      ETCD_NAME: etcd-1
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd-1:2380
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd-1:2379
+    volumes: ["etcd-1-data:/etcd-data"]
+  etcd-2:
+    <<: *etcd
+    environment:
+      <<: *etcd-env
+      ETCD_NAME: etcd-2
+      ETCD_INITIAL_ADVERTISE_PEER_URLS: http://etcd-2:2380
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd-2:2379
+    volumes: ["etcd-2-data:/etcd-data"]
+
+  pg-0:
+    <<: *pg
+    build: ../../docker/patroni      # 镜像只由 pg-0 构建一次，pg-1/pg-2 复用同名镜像
+    hostname: pg-0
+    environment:
+      <<: *pg-env
+      PATRONI_NAME: pg-0
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-0:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-0:5432
+    volumes: ["pg-0-data:/var/lib/postgresql"]
+  pg-1:
+    <<: *pg
+    hostname: pg-1
+    environment:
+      <<: *pg-env
+      PATRONI_NAME: pg-1
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-1:5432
+    volumes: ["pg-1-data:/var/lib/postgresql"]
+  pg-2:
+    <<: *pg
+    hostname: pg-2
+    environment:
+      <<: *pg-env
+      PATRONI_NAME: pg-2
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-2:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-2:5432
+    volumes: ["pg-2-data:/var/lib/postgresql"]
+
+  # 数据层入口（配置与理由见 haproxy/haproxy.cfg）。网络别名 postgres / rabbitmq 让应用连接串保持不变。
+  haproxy:
+    logging: *default-logging
+    image: haproxy:3.4.8-alpine
+    mem_limit: 128m
+    restart: unless-stopped
+    volumes: ["./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    networks:
+      default:
+        aliases: [postgres, rabbitmq]
+    ports:
+      - "127.0.0.1:5432:5432"     # 主库（读写）
+      - "127.0.0.1:5433:5433"     # 只读副本
+      - "127.0.0.1:5672:5672"     # AMQP
+      - "127.0.0.1:15672:15672"   # RabbitMQ 管理界面 http://localhost:15672
+      - "127.0.0.1:8404:8404"     # HAProxy 状态页 /stats
+    healthcheck:
+      # 就绪 = 读写库后端与 AMQP 后端都至少有一个 UP 的节点（stats CSV 第 18 列为状态）
+      test: ["CMD-SHELL", "s=$$(wget -qO- 'http://127.0.0.1:8404/stats;csv'); echo \"$$s\" | grep -q '^postgres-rw,BACKEND,.*,UP,' && echo \"$$s\" | grep -q '^rabbitmq-amqp,BACKEND,.*,UP,'"]
       interval: 3s
       timeout: 3s
-      retries: 30
+      retries: 60
 
   migrate:
     logging: *default-logging
     image: simple/postgres:19-postgis3.7-pgvector0.8.7
     depends_on:
-      postgres: { condition: service_healthy }
+      haproxy: { condition: service_healthy }
+      pg-0: { condition: service_healthy }
+      pg-1: { condition: service_healthy }
+      pg-2: { condition: service_healthy }
     environment:
       PGHOST: postgres
       PGUSER: postgres
@@ -114,29 +215,62 @@ services:
     entrypoint: ["bash", "/migrate.sh"]
     restart: "no"
 
-  rabbitmq:
+  # ---------------------------------------------------------------------------
+  # RabbitMQ 3 节点集群（rabbitmq-0/1/2）。应用通过 HAProxy 的网络别名 rabbitmq:5672 连接（leastconn 分摊到各节点），
+  #   某节点宕机时 HAProxy 摘除它、客户端自动重连到其它节点；quorum 队列（Raft，3 副本）容忍 1 个节点故障。
+  #   集群配置见 rabbitmq/rabbitmq.conf；集群文档 https://www.rabbitmq.com/docs/clustering
+  # 启动时导入 /etc/rabbitmq/definitions.d 目录：definitions.json（交换机 / 策略，提交到仓库）
+  #   + users.local.json（用户与权限，scripts/gen-secrets.py 从 .env 渲染，不提交）。
+  # ---------------------------------------------------------------------------
+  rabbitmq-0: &rabbitmq
     logging: *default-logging
     image: rabbitmq:4.4.1-management
-    mem_limit: 1g
+    mem_limit: 512m
     restart: unless-stopped
-    hostname: rabbitmq          # RabbitMQ 节点名依赖 hostname，固定后数据卷可复用
-    # 启动时导入 /etc/rabbitmq/definitions.d 目录：definitions.json（交换机 / 策略，提交到仓库）
-    #   + users.local.json（用户与权限，scripts/gen-secrets.py 从 .env 渲染，不提交）。见 rabbitmq/rabbitmq.conf
-    ports:
-      - "127.0.0.1:5672:5672"     # AMQP
-      - "127.0.0.1:15672:15672"   # 管理界面 http://localhost:15672 （用户 simple，密码见 .env 的 RABBITMQ_PASSWORD）
-      - "127.0.0.1:15692:15692"   # Prometheus 指标 /metrics
+    hostname: rabbitmq-0          # 节点名 rabbit@<hostname>，固定后数据卷可复用
+    environment:
+      RABBITMQ_ERLANG_COOKIE_VALUE: ${RABBITMQ_ERLANG_COOKIE:?run scripts/gen-secrets.py first}
+    # 镜像入口不再处理 RABBITMQ_ERLANG_COOKIE（3.9 起弃用）。这里在启动前把 cookie 写到服务进程的
+    #   $HOME（/var/lib/rabbitmq）和 root 的 $HOME（docker exec 运行 rabbitmqctl / healthcheck 时使用），权限 400。
+    #   https://www.rabbitmq.com/docs/clustering#erlang-cookie-location
+    entrypoint:
+      - bash
+      - -c
+      - |
+        set -e
+        for f in /var/lib/rabbitmq/.erlang.cookie /root/.erlang.cookie; do
+          printf '%s' "$$RABBITMQ_ERLANG_COOKIE_VALUE" > "$$f"; chmod 400 "$$f"
+        done
+        chown rabbitmq:rabbitmq /var/lib/rabbitmq/.erlang.cookie
+        exec docker-entrypoint.sh rabbitmq-server
     volumes:
-      - rabbitdata:/var/lib/rabbitmq
+      - rabbitmq-0-data:/var/lib/rabbitmq
       - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-simple.conf:ro
       - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.d/10-topology.json:ro
       - ./rabbitmq/users.local.json:/etc/rabbitmq/definitions.d/20-users.json:ro
+    stop_grace_period: 30s
     healthcheck:
       # https://www.rabbitmq.com/docs/monitoring#health-checks
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 5s
       timeout: 10s
-      retries: 30
+      retries: 40
+  rabbitmq-1:
+    <<: *rabbitmq
+    hostname: rabbitmq-1
+    volumes:
+      - rabbitmq-1-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-simple.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.d/10-topology.json:ro
+      - ./rabbitmq/users.local.json:/etc/rabbitmq/definitions.d/20-users.json:ro
+  rabbitmq-2:
+    <<: *rabbitmq
+    hostname: rabbitmq-2
+    volumes:
+      - rabbitmq-2-data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/conf.d/20-simple.conf:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.d/10-topology.json:ro
+      - ./rabbitmq/users.local.json:/etc/rabbitmq/definitions.d/20-users.json:ro
 
   # ---------------------------------------------------------------------------
   # C++ bRPC 服务。镜像依赖 simple/brpc-base，首次请先构建：
@@ -251,7 +385,10 @@ services:
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
-      rabbitmq: { condition: service_healthy }
+      haproxy: { condition: service_healthy }             # rabbitmq:5672 入口
+      rabbitmq-0: { condition: service_healthy }
+      rabbitmq-1: { condition: service_healthy }
+      rabbitmq-2: { condition: service_healthy }
     stop_grace_period: 15s
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
@@ -279,7 +416,10 @@ services:
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
-      rabbitmq: { condition: service_healthy }
+      haproxy: { condition: service_healthy }             # rabbitmq:5672 入口
+      rabbitmq-0: { condition: service_healthy }
+      rabbitmq-1: { condition: service_healthy }
+      rabbitmq-2: { condition: service_healthy }
     stop_grace_period: 25s
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
@@ -308,12 +448,15 @@ services:
       RELAY_INTERVAL: 200ms
       # M8：启用 Kafka 旁路 relay。order 刻意不 depends_on kafka：Kafka 不可用时下单与 RabbitMQ 链路照常，
       # 只是 kafka_published_at 积压（docs/kafka.md 故障演练）
-      KAFKA_BROKERS: kafka:9092
+      KAFKA_BROKERS: kafka-1:9092,kafka-2:9092,kafka-3:9092   # 种子列表：任一节点可达即可发现整个集群
     ports: ["127.0.0.1:8081:8080", "127.0.0.1:9091:9090"]
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
-      rabbitmq: { condition: service_healthy }
+      haproxy: { condition: service_healthy }             # rabbitmq:5672 入口
+      rabbitmq-0: { condition: service_healthy }
+      rabbitmq-1: { condition: service_healthy }
+      rabbitmq-2: { condition: service_healthy }
       inventory: { condition: service_healthy }
       pricing: { condition: service_healthy }
       risk: { condition: service_healthy }
@@ -341,7 +484,10 @@ services:
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       migrate: { condition: service_completed_successfully }
-      rabbitmq: { condition: service_healthy }
+      haproxy: { condition: service_healthy }             # rabbitmq:5672 入口
+      rabbitmq-0: { condition: service_healthy }
+      rabbitmq-1: { condition: service_healthy }
+      rabbitmq-2: { condition: service_healthy }
     stop_grace_period: 20s
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/readyz', timeout=2).status == 200 else 1)"]
@@ -350,56 +496,167 @@ services:
       retries: 20
 
   # ---------------------------------------------------------------------------
-  # M8：Kafka 4.4（KRaft，无 ZooKeeper；单节点 broker+controller 合一，仅开发用）
+  # M8：Kafka 4.4（KRaft，无 ZooKeeper）3 节点集群 kafka-1/2/3，每个节点 broker+controller 合一（combined 模式）。
   #   订单事件经 order 的 Kafka relay 从 outbox 再投递一份到主题 simple.order-events，
   #   由 analytics 消费（分析 / CDC 旁路）。RabbitMQ 仍是业务主链路。取舍见 docs/kafka.md
+  #   可靠性：所有主题 RF=3、min.insync.replicas=2，生产者 acks=all → 任意 1 个 broker 宕机不丢已确认消息、仍可写；
+  #     宕 2 个则写入失败（NOT_ENOUGH_REPLICAS），relay 留在 outbox 稍后重试。unclean.leader.election 保持默认 false。
+  #   combined 模式官方标注“不建议用于关键生产部署”（控制器与 broker 无法隔离），本地 3 节点为省内存而用；
+  #     K8S 中 Strimzi 同样用 3 个 dual-role 节点，见 deploy/k8s/kafka/。
   #   镜像与环境变量：https://hub.docker.com/r/apache/kafka ；KRaft：https://kafka.apache.org/documentation/#kraft
+  #   combined 模式说明：https://kafka.apache.org/documentation/#kraft_role
+  #   副本与 ISR：https://kafka.apache.org/documentation/#replication
   # ---------------------------------------------------------------------------
-  kafka:
+  kafka-1: &kafka
     logging: *default-logging
     image: apache/kafka:4.4.0
-    mem_limit: 1536m
-    hostname: kafka
+    mem_limit: 768m
+    hostname: kafka-1
     restart: unless-stopped
-    environment:
+    environment: &kafka-env
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
-      # 容器内用 kafka:9092；宿主机（box）调试用 localhost:29092
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      # 容器内用 kafka-N:9092；宿主机（box）调试用 localhost:29092/29093/29094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-1:9092,EXTERNAL://localhost:29092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
-      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
-      CLUSTER_ID: c2ltcGxlLWthZmthLWRldg            # 固定集群 ID，数据卷可复用（kafka-storage.sh random-uuid 生成）
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+      CLUSTER_ID: c2ltcGxlLWthZmthLWRldg            # 固定集群 ID，三个节点必须相同（kafka-storage.sh random-uuid 生成）
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"     # 主题由 kafka-init 显式创建（分区数 / 保留期可控）
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1    # 单节点：内部主题只能 1 副本（生产 ≥3）
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+      KAFKA_MIN_INSYNC_REPLICAS: 2
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3    # 消费位点主题：3 副本
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 3
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 2
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
-    volumes: ["kafkadata:/var/lib/kafka/data"]
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+    volumes: ["kafka-1-data:/var/lib/kafka/data"]
     ports: ["127.0.0.1:29092:29092"]
+    stop_grace_period: 30s
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 5s
       timeout: 10s
-      retries: 30
+      retries: 40
       start_period: 10s
+  kafka-2:
+    <<: *kafka
+    hostname: kafka-2
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-2:9092,EXTERNAL://localhost:29093
+    volumes: ["kafka-2-data:/var/lib/kafka/data"]
+    ports: ["127.0.0.1:29093:29093"]
+  kafka-3:
+    <<: *kafka
+    hostname: kafka-3
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka-3:9092,EXTERNAL://localhost:29094
+    volumes: ["kafka-3-data:/var/lib/kafka/data"]
+    ports: ["127.0.0.1:29094:29094"]
 
-  # 一次性：创建主题（幂等 --if-not-exists）。6 分区：key=订单 id，分区内有序；保留 7 天
+  # 一次性：创建主题（幂等 --if-not-exists）。6 分区：key=订单 id，分区内有序；保留 7 天；RF=3、min.insync=2
   kafka-init:
     logging: *default-logging
     image: apache/kafka:4.4.0
     depends_on:
-      kafka: { condition: service_healthy }
+      kafka-1: { condition: service_healthy }
+      kafka-2: { condition: service_healthy }
+      kafka-3: { condition: service_healthy }
     entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
-    command: ["--bootstrap-server", "kafka:9092", "--create", "--if-not-exists", "--topic", "simple.order-events",
-              "--partitions", "6", "--replication-factor", "1",
-              "--config", "retention.ms=604800000", "--config", "min.insync.replicas=1"]
+    command: ["--bootstrap-server", "kafka-1:9092,kafka-2:9092,kafka-3:9092", "--create", "--if-not-exists", "--topic", "simple.order-events",
+              "--partitions", "6", "--replication-factor", "3",
+              "--config", "retention.ms=604800000", "--config", "min.insync.replicas=2"]
+    restart: "no"
+
+  # ---------------------------------------------------------------------------
+  # Redis 8.12 Cluster：6 节点 = 3 主 3 从（每个主分片 1 个副本），16384 个哈希槽分到 3 个主节点。
+  #   用途（全部是“加速 / 防护”，Redis 不可用时业务降级而不失败）：
+  #     order：Idempotency-Key 快速路径（数据库仍是事实来源）   bff：商品目录读缓存
+  #     K8S 的 APISIX：limit-count 限流计数（policy=redis-cluster）
+  #   为什么用 Cluster 而不是 Sentinel：见 docs/middleware.md#redis
+  #   主节点宕机：cluster-node-timeout(5s) 后其副本被选为新主；go-redis / ioredis 收到 MOVED 或连接错误后刷新槽位表。
+  #   cluster-announce-hostname + cluster-preferred-endpoint-type hostname：节点向客户端公布主机名而不是容器 IP，
+  #     容器重建换 IP 后客户端仍能连上。https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/
+  #   集群教程：https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/
+  #   配置项：  https://redis.io/docs/latest/operate/oss_and_stack/management/config-file/
+  # ---------------------------------------------------------------------------
+  redis-0: &redis
+    logging: *default-logging
+    image: redis:8.12.0-trixie
+    mem_limit: 128m
+    hostname: redis-0
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/gen-secrets.py first}
+    # 密码经环境变量传入 shell 再展开，避免出现在 compose 渲染后的 command 中
+    # maxmemory 64mb + volatile-lru：只缓存带 TTL 的键，内存满时淘汰最久未用的带 TTL 键
+    # appendonly：幂等键在节点重启后仍在（RDB 快照关闭）；节点 ID / 槽位表保存在 /data/nodes.conf
+    # cluster-bus-port-protected-mode no：Redis 8.12 起若集群总线（16379）未启用 TLS 会拒绝启动，除非显式声明
+    #   “总线端口只对可信主机可达”。这里总线端口只在 compose 内部网络、未映射到宿主机，故显式关闭；
+    #   生产环境应启用 tls-cluster。（2026-11-26 实测 8.12.0 不加此项报 FATAL CONFIG FILE ERROR）
+    #   https://redis.io/docs/latest/operate/oss_and_stack/management/security/encryption/
+    command:
+      - bash
+      - -c
+      - >-
+        exec redis-server --port 6379 --cluster-enabled yes --cluster-config-file /data/nodes.conf
+        --cluster-node-timeout 5000 --cluster-announce-hostname "$$(hostname)"
+        --cluster-preferred-endpoint-type hostname
+        --requirepass "$$REDIS_PASSWORD" --masterauth "$$REDIS_PASSWORD"
+        --maxmemory 64mb --maxmemory-policy volatile-lru --appendonly yes --save ""
+        --cluster-bus-port-protected-mode no
+    volumes: ["redis-0-data:/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  redis-1: { <<: *redis, hostname: redis-1, volumes: ["redis-1-data:/data"] }
+  redis-2: { <<: *redis, hostname: redis-2, volumes: ["redis-2-data:/data"] }
+  redis-3: { <<: *redis, hostname: redis-3, volumes: ["redis-3-data:/data"] }
+  redis-4: { <<: *redis, hostname: redis-4, volumes: ["redis-4-data:/data"] }
+  redis-5: { <<: *redis, hostname: redis-5, volumes: ["redis-5-data:/data"] }
+
+  # 一次性：组建集群（已组建则跳过，幂等）。--cluster-replicas 1 → 3 主 3 从，副本不与其主在同一节点。
+  #   https://redis.io/docs/latest/operate/oss_and_stack/management/scaling/#create-a-redis-cluster
+  redis-cluster-init:
+    logging: *default-logging
+    image: redis:8.12.0-trixie
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?run scripts/gen-secrets.py first}
+    depends_on:
+      redis-0: { condition: service_healthy }
+      redis-1: { condition: service_healthy }
+      redis-2: { condition: service_healthy }
+      redis-3: { condition: service_healthy }
+      redis-4: { condition: service_healthy }
+      redis-5: { condition: service_healthy }
+    command:
+      - bash
+      - -c
+      - |
+        set -e
+        if redis-cli -h redis-0 cluster info | grep -q '^cluster_state:ok'; then
+          echo "cluster already formed"; exit 0
+        fi
+        redis-cli --cluster create redis-0:6379 redis-1:6379 redis-2:6379 redis-3:6379 redis-4:6379 redis-5:6379 \
+          --cluster-replicas 1 --cluster-yes
+        for i in $$(seq 1 30); do
+          redis-cli -h redis-0 cluster info | grep -q '^cluster_state:ok' && { echo "cluster ok"; exit 0; }
+          sleep 1
+        done
+        echo "cluster did not reach state ok" >&2; exit 1
     restart: "no"
 
   # Kafka 消费者（Go，franz-go 消费组 analytics）：:8086 /metrics /readyz
@@ -414,7 +671,7 @@ services:
     environment:
       <<: [*go-env, *otel-env]
       DATABASE_URL: postgres://analytics_svc:${DB_PASSWORD_ANALYTICS_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=analytics
-      KAFKA_BROKERS: kafka:9092
+      KAFKA_BROKERS: kafka-1:9092,kafka-2:9092,kafka-3:9092   # 种子列表：任一节点可达即可发现整个集群
     ports: ["127.0.0.1:8086:8080"]
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
@@ -587,10 +844,23 @@ services:
       retries: 4
     mem_limit: 128m
     profiles: ["obs"]
-    command: ["--kafka.server=kafka:9092", "--topic.filter=simple\\..*", "--group.filter=.*"]
+    command: ["--kafka.server=kafka-1:9092", "--kafka.server=kafka-2:9092", "--kafka.server=kafka-3:9092", "--topic.filter=simple\\..*", "--group.filter=.*"]
     restart: unless-stopped   # Kafka 未就绪时 exporter 启动即退出，靠重启等待
     depends_on:
-      kafka: { condition: service_healthy }
+      kafka-init: { condition: service_completed_successfully }
+
+  # Redis 多目标导出器：目标列表在 prometheus.yml 的 redis 作业中（所有节点同一密码，经 REDIS_PASSWORD 传入）
+  #   https://github.com/oliver006/redis_exporter
+  redis-exporter:
+    logging: *default-logging
+    image: oliver006/redis_exporter:v1.99.0
+    mem_limit: 64m
+    restart: unless-stopped
+    profiles: ["obs"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?run scripts/gen-secrets.py first}
+    depends_on:
+      redis-cluster-init: { condition: service_completed_successfully }
 
   postgres-exporter:
     logging: *default-logging
@@ -603,6 +873,7 @@ services:
     mem_limit: 128m
     restart: unless-stopped
     profiles: ["obs"]
+    # 连接 postgres:5432（HAProxy → 当前主库），故障切换后自动跟随新主；各节点角色 / 复制延迟由 Patroni 的 /metrics 提供
     # 以最小权限角色 postgres_exporter（pg_monitor，迁移 0015）连接，而不是超级用户
     #   环境变量：https://github.com/prometheus-community/postgres_exporter#environment-variables
     environment:
@@ -658,9 +929,24 @@ services:
     ports: ["127.0.0.1:3100:3100"]
 
 volumes:
-  pgdata: {}
-  rabbitdata: {}
-  kafkadata: {}
+  etcd-0-data: {}
+  etcd-1-data: {}
+  etcd-2-data: {}
+  pg-0-data: {}
+  pg-1-data: {}
+  pg-2-data: {}
+  rabbitmq-0-data: {}
+  rabbitmq-1-data: {}
+  rabbitmq-2-data: {}
+  kafka-1-data: {}
+  kafka-2-data: {}
+  kafka-3-data: {}
+  redis-0-data: {}
+  redis-1-data: {}
+  redis-2-data: {}
+  redis-3-data: {}
+  redis-4-data: {}
+  redis-5-data: {}
   tempodata: {}
   lokidata: {}
   promdata: {}
