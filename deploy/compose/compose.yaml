@@ -65,6 +65,10 @@ x-patroni: &pg
   logging: *default-logging
   image: simple/patroni:19-4.1.5
   mem_limit: 1g
+  # Docker 默认 /dev/shm 仅 64MB；压测后对账查询曾报
+  # “could not resize shared memory segment ... No space left on device”。
+  # PostgreSQL 动态共享内存（并行查询、hash 等）走 shm：https://www.postgresql.org/docs/current/dynamic-shared-memory.html
+  shm_size: 256m
   restart: unless-stopped
   stop_grace_period: 30s
   depends_on:
@@ -447,7 +451,7 @@ services:
       RISK_ADDR: dns:///risk:8003
       RISK_TIMEOUT: 150ms
       PRICING_TIMEOUT: 300ms
-      INVENTORY_TIMEOUT: 800ms
+      INVENTORY_TIMEOUT: 2s  # HTTP 总超时 3s；800ms 在同步复制/归档毛刺下会被预占重试打穿
       RELAY_INTERVAL: 200ms
       # M8：启用 Kafka 旁路 relay。order 刻意不 depends_on kafka：Kafka 不可用时下单与 RabbitMQ 链路照常，
       # 只是 kafka_published_at 积压（docs/kafka.md 故障演练）

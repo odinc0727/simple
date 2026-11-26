@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -127,14 +128,18 @@ func (s *inventoryServer) mapErr(err error) error {
 			return status.Error(codes.FailedPrecondition, pgErr.Message)
 		case pgErr.Code == "22023" || pgErr.Code == "22P02" || pgErr.Code == "23503":
 			return status.Error(codes.InvalidArgument, pgErr.Message)
-		case pgErr.Code == "57014" || pgErr.Code == "55P03": // statement / lock timeout
+		case pgErr.Code == "57014" || pgErr.Code == "55P03": // statement / lock timeout 或客户端取消
 			reserveResults.WithLabelValues("error").Inc()
+			slog.Warn("inventory query canceled or timed out", "sqlstate", pgErr.Code, "err", err)
 			return status.Error(codes.Unavailable, "inventory busy, retry later")
 		}
 	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		reserveResults.WithLabelValues("error").Inc()
+		slog.Warn("inventory context canceled or deadline exceeded", "err", err)
 		return status.Error(codes.DeadlineExceeded, err.Error())
 	}
 	reserveResults.WithLabelValues("error").Inc()
+	slog.Error("inventory query failed", "err", err)
 	return status.Error(codes.Internal, fmt.Sprintf("inventory: %v", err))
 }

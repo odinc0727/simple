@@ -260,12 +260,27 @@ func (r *outboxRelay) RunBacklogGauge(ctx context.Context) {
 }
 
 func (r *outboxRelay) refreshGauges(ctx context.Context) {
-	rows, err := r.db.Query(ctx, `SELECT status, messages, oldest_age_seconds FROM ops.v_outbox_status WHERE source = 'order_svc'`)
+	// 只扫 pending / dead（有部分索引，行数通常很少）。published 用 reltuples 估计：
+	// 对已投递的大表做 GROUP BY 在压测中曾到 1.3s，拖垮同时进行的 reserve_stock。
+	// pg_class.reltuples：https://www.postgresql.org/docs/current/catalog-pg-class.html
+	rows, err := r.db.Query(ctx, `
+		SELECT status, count(*)::bigint,
+		       coalesce(extract(epoch FROM clock_timestamp() - min(created_at))::bigint, 0)
+		  FROM order_svc.outbox
+		 WHERE status = 'pending'
+		 GROUP BY status
+		 UNION ALL
+		SELECT status, count(*)::bigint,
+		       coalesce(extract(epoch FROM clock_timestamp() - min(created_at))::bigint, 0)
+		  FROM order_svc.outbox
+		 WHERE status = 'dead'
+		 GROUP BY status`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
 	seen := map[string]bool{}
+	var pending, dead int64
 	for rows.Next() {
 		var st string
 		var n, age int64
@@ -273,20 +288,32 @@ func (r *outboxRelay) refreshGauges(ctx context.Context) {
 			outboxMessages.WithLabelValues(st).Set(float64(n))
 			seen[st] = true
 			if st == "pending" {
+				pending = n
 				outboxOldestAge.Set(float64(age))
+			}
+			if st == "dead" {
+				dead = n
 			}
 		}
 	}
 	if rows.Err() != nil {
 		return // 读取途中连接断开：保留上次的值，而不是把未读到的状态清零
 	}
-	for _, st := range []string{"pending", "published", "dead"} {
+	for _, st := range []string{"pending", "dead"} {
 		if !seen[st] {
 			outboxMessages.WithLabelValues(st).Set(0)
 			if st == "pending" {
 				outboxOldestAge.Set(0)
 			}
 		}
+	}
+	var est int64
+	if err := r.db.QueryRow(ctx, `SELECT greatest(0, reltuples::bigint) FROM pg_class WHERE oid = 'order_svc.outbox'::regclass`).Scan(&est); err == nil {
+		pub := est - pending - dead
+		if pub < 0 {
+			pub = 0
+		}
+		outboxMessages.WithLabelValues("published").Set(float64(pub))
 	}
 }
 

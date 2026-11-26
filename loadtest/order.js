@@ -75,9 +75,28 @@ export default function () {
     return;
   }
   const ok = check(res, { 'order created': (r) => r.status === 201 });
-  if (!ok) return;
+  // 失败样本必须带状态码 / 响应体 / 追踪 ID，才能和 order、inventory、Tempo 对上，而不是只看到 checks 计数。
+  // k6 console 会进 stdout：https://grafana.com/docs/k6/latest/javascript-api/init-context/console/
+  if (!ok) {
+    const headers = res.headers || {};
+    const trace = headers['Traceresponse'] || headers['Traceparent'] || headers['X-Trace-Id'] || headers['Trace-Id'] || '';
+    const body = (res.body && String(res.body).slice(0, 512)) || '';
+    console.error(`order created failed: status=${res.status} duration_ms=${res.timings.duration.toFixed(2)} trace=${trace} body=${body}`);
+    return;
+  }
+  if (res.timings.duration >= 400) {
+    const headers = res.headers || {};
+    const trace = headers['Traceresponse'] || headers['Traceparent'] || headers['X-Trace-Id'] || headers['Trace-Id'] || '';
+    console.warn(`slow place: status=${res.status} duration_ms=${res.timings.duration.toFixed(2)} trace=${trace}`);
+  }
   const body = res.json();
   if (body.pricing_degraded) degraded.add(1);
   const get = http.get(`${BASE}/v1/orders/${body.order_id}`, { tags: { name: 'GET /v1/orders/{id}' } });
-  check(get, { 'order readable': (r) => r.status === 200 });
+  const got = check(get, { 'order readable': (r) => r.status === 200 });
+  if (!got) {
+    const headers = get.headers || {};
+    const trace = headers['Traceresponse'] || headers['Traceparent'] || headers['X-Trace-Id'] || headers['Trace-Id'] || '';
+    const gbody = (get.body && String(get.body).slice(0, 512)) || '';
+    console.error(`order readable failed: status=${get.status} duration_ms=${get.timings.duration.toFixed(2)} trace=${trace} body=${gbody}`);
+  }
 }

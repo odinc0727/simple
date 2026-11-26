@@ -58,10 +58,10 @@ spec:
     # Reserve 以 order_id 幂等，但仍只在“请求未到达服务端”时重试
     - route:
         - destination: { host: inventory.simple.svc.cluster.local }
-      timeout: 800ms
+      timeout: 2s
       retries:
         attempts: 2
-        perTryTimeout: 400ms
+        perTryTimeout: 1s
         retryOn: connect-failure,refused-stream,unavailable
 ---
 apiVersion: networking.istio.io/v1

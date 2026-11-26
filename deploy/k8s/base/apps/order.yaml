@@ -58,7 +58,7 @@ spec:
             - name: PRICING_TIMEOUT
               value: "300ms"
             - name: INVENTORY_TIMEOUT
-              value: "800ms"
+              value: "2s"
           ports:
             - { name: http, containerPort: 8080 }
             - { name: grpc, containerPort: 9090 }

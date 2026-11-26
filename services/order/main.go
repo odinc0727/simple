@@ -86,7 +86,7 @@ func main() {
 
 	pricingTimeout, _ := time.ParseDuration(platform.Env("PRICING_TIMEOUT", "300ms"))
 	riskTimeout, _ := time.ParseDuration(platform.Env("RISK_TIMEOUT", "150ms"))
-	inventoryTimeout, _ := time.ParseDuration(platform.Env("INVENTORY_TIMEOUT", "800ms"))
+	inventoryTimeout, _ := time.ParseDuration(platform.Env("INVENTORY_TIMEOUT", "2s"))
 	svc := &orderService{
 		db:               pool,
 		inventory:        inventoryv1.NewInventoryServiceClient(invConn),

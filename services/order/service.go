@@ -244,11 +244,13 @@ func (s *orderService) reserve(ctx context.Context, orderID string, req *orderv1
 	default:
 		// 降级提示：库存服务超时 / 不可用时快速失败，提示用户稍后重试
 		ordersPlaced.WithLabelValues("error").Inc()
-		if status.Code(err) == codes.DeadlineExceeded {
+		code := status.Code(err)
+		slog.ErrorContext(ctx, "inventory reserve failed", "order_id", orderID, "grpc_code", code.String(), "err", err)
+		if code == codes.DeadlineExceeded {
 			// 超时情况下预占可能已经成功：尝试释放，TTL 兜底
 			s.compensate(orderID, "reserve timeout")
 		}
-		return status.Errorf(codes.Unavailable, "inventory busy, please retry later (%v)", status.Code(err))
+		return status.Errorf(codes.Unavailable, "inventory busy, please retry later (%v)", code)
 	}
 }
 

@@ -13,6 +13,8 @@ import (
 
 	orderv1 "simple/gen/go/simple/order/v1"
 	"simple/internal/platform"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 // HTTP/JSON 入口：便于 curl 调试与 k6 压测；逻辑与 gRPC 入口完全一致。
@@ -56,6 +58,7 @@ func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool, kr *k
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		o, err := svc.PlaceOrder(ctx, req)
+		writeTraceID(w, ctx)
 		if err != nil {
 			writeStatusErr(w, err)
 			return
@@ -65,6 +68,7 @@ func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool, kr *k
 
 	mux.HandleFunc("GET /v1/orders/{id}", func(w http.ResponseWriter, r *http.Request) {
 		o, err := svc.GetOrder(r.Context(), r.PathValue("id"))
+		writeTraceID(w, r.Context())
 		if err != nil {
 			writeStatusErr(w, err)
 			return
@@ -90,6 +94,13 @@ func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool, kr *k
 		out["kafka"] = kafka
 		platform.WriteJSON(w, http.StatusOK, out)
 	})
+}
+
+// writeTraceID 把当前请求的 trace id 写到响应头，便于 k6 / curl 把失败样本对到 Tempo 与日志。
+func writeTraceID(w http.ResponseWriter, ctx context.Context) {
+	if sc := trace.SpanFromContext(ctx).SpanContext(); sc.IsValid() {
+		w.Header().Set("Trace-Id", sc.TraceID().String())
+	}
 }
 
 // writeStatusErr 把 gRPC 状态码映射为 HTTP 状态码（与 grpc-gateway 的映射规则一致）：
