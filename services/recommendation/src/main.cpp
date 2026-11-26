@@ -9,7 +9,7 @@
 //   libpq 是阻塞 API。这里维护一个固定大小的连接池，借还用 bthread::Mutex + bthread::ConditionVariable，
 //   等待连接时只挂起 bthread 不阻塞 worker pthread；查询本身会阻塞所在 pthread，
 //   因此池大小（--pg_pool_size）应小于 bRPC worker 数（-bthread_concurrency，默认 = CPU 核数 + 1 以上）。
-//   断线自动重连：查询失败且 PQstatus != CONNECTION_OK 时调用 PQreset。
+//   断线自动重连：查询失败且连接已断（CONNECTION_BAD）时立即 PQreset 并重试一次；借出时也会检查连接状态。
 //   libpq 文档：https://www.postgresql.org/docs/current/libpq-exec.html
 //   bthread 同步原语：https://github.com/apache/brpc/blob/master/docs/cn/bthread.md
 //
@@ -45,6 +45,7 @@ namespace pb = simple::recommendation::v1;
 
 bvar::Adder<int64_t> g_queries("recommendation_queries_total");
 bvar::Adder<int64_t> g_errors("recommendation_errors_total");
+bvar::Adder<int64_t> g_reconnects("recommendation_pg_reconnects_total");   // 断线后重连重试次数
 bvar::Status<int> g_pg_up("recommendation_pg_up", 0);
 bvar::LatencyRecorder g_query_latency("recommendation_pg_query");
 
@@ -58,7 +59,13 @@ class PgPool {
 public:
     PgPool(std::string dsn, int size) : dsn_(std::move(dsn)) {
         for (int i = 0; i < size; ++i) {
-            ConnPtr c{PQconnectdb(dsn_.c_str())};
+            // connect_timeout：libpq 默认无限等待，数据库换 IP 重建时 PQreset 会一直阻塞 bthread；
+            // keepalives_*：对端消失时尽快发现死连接。PQreset 沿用这里的参数。
+            //   https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PARAMKEYWORDS
+            const char* const keys[] = {"dbname", "connect_timeout", "keepalives", "keepalives_idle",
+                                        "keepalives_interval", "keepalives_count", nullptr};
+            const char* const vals[] = {dsn_.c_str(), "5", "1", "30", "10", "3", nullptr};
+            ConnPtr c{PQconnectdbParams(keys, vals, /*expand_dbname=*/1)};
             if (PQstatus(c.get()) != CONNECTION_OK) {
                 LOG(WARNING) << "postgres connect failed (will retry lazily): " << PQerrorMessage(c.get());
             }
@@ -118,9 +125,17 @@ public:
         auto lease = pool_->acquire();
         const auto start = butil::gettimeofday_us();
         // 参数化查询，避免 SQL 注入；$1 的 uuid 格式错误会由 PostgreSQL 报错
-        ResultPtr res{PQexecParams(lease.get(),
-            "SELECT product_id::text, sku, name, distance FROM catalog.similar_products($1::uuid, $2::int)",
-            2, nullptr, params, nullptr, nullptr, 0)};
+        static constexpr const char* kSql =
+            "SELECT product_id::text, sku, name, distance FROM catalog.similar_products($1::uuid, $2::int)";
+        ResultPtr res{PQexecParams(lease.get(), kSql, 2, nullptr, params, nullptr, nullptr, 0)};
+        // 池中空闲连接可能已被对端关闭（数据库重启、sidecar 重建）：PQstatus 只在本次使用失败后才变为 CONNECTION_BAD。
+        // 只读查询，重连后立即重试一次是安全的，避免数据库恢复后每条池连接各失败一次请求。
+        //   https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-PQRESET
+        if (PQresultStatus(res.get()) != PGRES_TUPLES_OK && PQstatus(lease.get()) == CONNECTION_BAD) {
+            g_reconnects << 1;
+            PQreset(lease.get());
+            res.reset(PQexecParams(lease.get(), kSql, 2, nullptr, params, nullptr, nullptr, 0));
+        }
         g_query_latency << (butil::gettimeofday_us() - start);
 
         if (PQresultStatus(res.get()) != PGRES_TUPLES_OK) {
