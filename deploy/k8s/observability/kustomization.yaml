@@ -1,4 +1,6 @@
 # 集群内可观测性栈；配置文件与 compose 共用（Tempo / Loki / 看板），Collector 与 Grafana 数据源为集群版本
+# 文档：Kustomize https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/
+#       Grafana provisioning https://grafana.com/docs/grafana/latest/administration/provisioning/
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: observability

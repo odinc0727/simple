@@ -1,4 +1,5 @@
 # kafka 命名空间：不打 istio-injection 标签（Kafka 不进网格，原因见 kafka.yaml 头注释）
+# 文档：Namespace https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/
 apiVersion: v1
 kind: Namespace
 metadata:

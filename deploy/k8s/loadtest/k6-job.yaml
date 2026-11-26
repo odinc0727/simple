@@ -5,6 +5,7 @@
 #   参数改 args 中的 -e RATE / -e DURATION；重新运行前先 kubectl -n simple delete job k6-graphql
 # 不注入 sidecar：k6 作为“集群外客户端”的替身，直接访问网关（gateway 命名空间 PERMISSIVE，接受明文）
 # k6 镜像：grafana/k6:2.4.0（与 compose 一致）
+# 文档：k6 https://grafana.com/docs/k6/latest/  ·  Job https://kubernetes.io/docs/concepts/workloads/controllers/job/
 # =============================================================================
 apiVersion: batch/v1
 kind: Job

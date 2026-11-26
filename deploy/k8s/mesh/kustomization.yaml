@@ -1,4 +1,7 @@
 # Istio 流量与安全策略（需先安装 Istio CRD：istioctl install）
+# 文档：PeerAuthentication https://istio.io/latest/docs/reference/config/security/peer_authentication/
+#       DestinationRule https://istio.io/latest/docs/reference/config/networking/destination-rule/
+#       VirtualService https://istio.io/latest/docs/reference/config/networking/virtual-service/
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:

@@ -1,3 +1,8 @@
+# APISIX 网关（standalone 模式，无 etcd）：apisix.k8s.yaml 为 Deployment/Service，
+# config.yaml（静态配置）与 apisix.yaml（路由声明）生成 ConfigMap apisix-conf，与 compose 共用同一份路由。
+#   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/gateway | kubectl apply -f -
+# 文档：APISIX standalone https://apisix.apache.org/docs/apisix/deployment-modes/#standalone
+#       Kustomize configMapGenerator https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
