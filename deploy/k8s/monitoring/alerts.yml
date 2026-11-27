@@ -312,6 +312,29 @@ groups:
         annotations:
           summary: "超过一半的网关请求被限流（429 占 {{ $value | humanizePercentage }}）"
           runbook: docs/runbooks/alerts.md#apisixratelimitinghigh
+      # Gateway API 入口网关（Istio 按 Gateway simple-ingress 自动部署的 Envoy，Deployment simple-ingress-istio）。
+      #   指标来自网关 Pod 的 :15020/stats/prometheus（Istio 模板自带 prometheus.io 注解，被 kubernetes-pods 任务抓取）。
+      #   副本数不足由 kubernetes 分组的 KubeDeploymentReplicasUnavailable 覆盖（namespace=gateway）。
+      #   https://istio.io/latest/docs/reference/config/metrics/
+      - alert: IngressGatewayDown
+        # 所有入口网关副本都不再报告 envoy_server_live=1（全部宕机或都没被抓到）→ 127.0.0.1:18080 不可用
+        expr: absent(envoy_server_live{namespace="gateway", pod=~"simple-ingress-istio-.+"} == 1)
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Gateway API 入口网关（simple-ingress-istio）没有存活副本"
+          runbook: docs/runbooks/alerts.md#ingressgatewaydown
+      - alert: IngressGateway5xxRate
+        # reporter="source"：入口网关作为客户端上报。包括 APISIX 返回的 5xx 和入口网关自己生成的 5xx
+        #   （APISIX 无可用端点时的 503 no healthy upstream、超时的 504，这时 destination_workload 为 unknown）
+        expr: |
+          sum(rate(istio_requests_total{reporter="source", source_workload="simple-ingress-istio", response_code=~"5.."}[5m]))
+            / sum(rate(istio_requests_total{reporter="source", source_workload="simple-ingress-istio"}[5m])) > 0.05
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "入口网关 5xx 比例 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#ingressgateway5xxrate
 
   # ---------------------------------------------------------------------------
   # Istio 服务网格：https://istio.io/latest/docs/reference/config/metrics/

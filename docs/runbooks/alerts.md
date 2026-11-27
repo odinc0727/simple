@@ -145,13 +145,25 @@ K8S `kubectl -n simple get cluster postgres` / `kubectl cnpg status postgres`，
 `patroni_xlog_location - patroni_xlog_replayed_location` 或 `patronictl list` 的 Lag 列。常见原因：副本 I/O 慢、主库大批量写入、长查询冲突
 （`hot_standby_feedback`）。同步副本延迟过大会拖慢主库提交。
 
-## gateway —— APISIX（仅 K8S）
+## gateway —— Gateway API 入口网关与 APISIX（仅 K8S）
+
+入口链路：127.0.0.1:18080 → NodePort 30080 → Istio 入口网关（Gateway `simple-ingress`，Deployment `simple-ingress-istio`）→ HTTPRoute `apisix` → APISIX → bff / web。见 [deploy/k8s/README.md](../../deploy/k8s/README.md)。
 
 ### ApisixDown
 APISIX 指标消失：`kubectl -n gateway get pods`、`kubectl -n gateway logs deploy/apisix -c apisix`。
 
 ### Apisix5xxRate
 网关 5xx 比例 > 5%：上游（bff）故障或 api-breaker 熔断。`sum by (code, route) (rate(apisix_http_status[5m]))`；配合 Istio5xxRate 看是网关还是上游。
+
+### IngressGatewayDown
+没有存活的入口网关副本，18080 整体不可用。`kubectl -n gateway get gateway simple-ingress`（看 `PROGRAMMED` 与 status.conditions）、
+`kubectl -n gateway get deploy,pod -l gateway.networking.k8s.io/gateway-name=simple-ingress`、`kubectl -n istio-system logs deploy/istiod | grep -i gateway`。
+Deployment 由 istiod 按 Gateway 生成，不要手工改它，改 ConfigMap `simple-ingress-options`（[ingress.yaml](../../deploy/k8s/gateway/ingress.yaml)）。
+
+### IngressGateway5xxRate
+入口网关返回的 5xx 比例 > 5%。`sum by (destination_workload, response_code, response_flags) (rate(istio_requests_total{reporter="source",source_workload="simple-ingress-istio"}[5m]))`：
+`destination_workload="apisix"` 是 APISIX 返回的（再看 Apisix5xxRate）；`unknown` + `response_flags` 为 `UH`（无健康端点）/ `UF`（连不上）/ `UT`（超时）
+是入口网关到 APISIX 这一跳的问题，查 `kubectl -n gateway get pod -l app=apisix` 与 `istioctl -n gateway proxy-config endpoints deploy/simple-ingress-istio | grep apisix`。
 
 ### ApisixLatencyHigh
 网关请求 p95 > 1s。对比 `type="upstream"` 的延迟判断是网关自身还是上游慢。

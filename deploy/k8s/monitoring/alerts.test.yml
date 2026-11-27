@@ -197,3 +197,46 @@ tests:
             exp_annotations:
               summary: "PostgreSQL 没有同步副本，提交不再受同步复制保护"
               runbook: docs/runbooks/alerts.md#postgresnosyncstandby
+
+  # Gateway API 入口网关：两个副本先后消失（stale 标记 = Pod 被删、抓取目标消失）→ 第二个消失 1 分钟后
+  #   IngressGatewayDown firing；只剩一个副本时不告警
+  - interval: 1m
+    input_series:
+      - series: 'envoy_server_live{namespace="gateway",pod="simple-ingress-istio-a"}'
+        values: '1 1 1 stale'
+      - series: 'envoy_server_live{namespace="gateway",pod="simple-ingress-istio-b"}'
+        values: '1 1 1 1 1 stale'
+      - series: 'envoy_server_live{namespace="gateway",pod="apisix-a"}'     # APISIX 的 sidecar 也有该指标，不能算进来
+        values: '1x7'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: IngressGatewayDown
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: IngressGatewayDown
+        exp_alerts:
+          - exp_labels: { severity: critical }   # absent(表达式 == 1) 不带出标签
+            exp_annotations:
+              summary: "Gateway API 入口网关（simple-ingress-istio）没有存活副本"
+              runbook: docs/runbooks/alerts.md#ingressgatewaydown
+
+  # 入口网关 5xx：每分钟 90 个 200、10 个 503（10%）→ 1m 起满足条件（pending），持续 2 分钟后 firing；其他工作负载的 5xx 不计入
+  - interval: 1m
+    input_series:
+      - series: 'istio_requests_total{reporter="source",source_workload="simple-ingress-istio",destination_workload="apisix",response_code="200"}'
+        values: '0+90x10'
+      - series: 'istio_requests_total{reporter="source",source_workload="simple-ingress-istio",destination_workload="unknown",response_code="503"}'
+        values: '0+10x10'
+      - series: 'istio_requests_total{reporter="source",source_workload="bff",destination_workload="order",response_code="503"}'
+        values: '0+1000x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: IngressGateway5xxRate
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: IngressGateway5xxRate
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "入口网关 5xx 比例 10%"
+              runbook: docs/runbooks/alerts.md#ingressgateway5xxrate
