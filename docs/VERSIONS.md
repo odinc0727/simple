@@ -31,6 +31,7 @@
 | Docker Compose | v5.8.0 | https://github.com/docker/compose/releases |
 | Apache APISIX | **3.21.0** | https://github.com/apache/apisix/releases ；https://apisix.apache.org/docs/apisix/getting-started/README/ |
 | Istio | **1.32.0** | https://github.com/istio/istio/releases ；https://istio.io/latest/docs/ |
+| Kubernetes Gateway API（CRD，standard 通道） | **v1.7.0**（2026-10-29；`standard-install.yaml`，`kubectl apply --server-side`） | https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0 ；https://gateway-api.sigs.k8s.io/guides/getting-started/#install-standard-channel |
 | kind | **v0.33.0**（节点镜像 `kindest/node:v1.37.0`） | https://github.com/kubernetes-sigs/kind/releases ；https://kind.sigs.k8s.io/ |
 | Kubernetes | v1.37.x | https://github.com/kubernetes/kubernetes/releases |
 | Helm | **v4.3.2** | https://github.com/helm/helm/releases ；https://helm.sh/docs/ |
@@ -57,6 +58,26 @@
 | CloudNativePG（K8S PostgreSQL Operator） | **1.30.2**（清单 `cnpg-1.30.2.yaml`，镜像 `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2`） | https://github.com/cloudnative-pg/cloudnative-pg/releases ；https://cloudnative-pg.io/documentation/1.30/ |
 | cert-manager（K8S；RabbitMQ Cluster Operator 2.20+ 依赖） | **v1.21.3**（清单 `https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml`） | https://github.com/cert-manager/cert-manager/releases ；https://cert-manager.io/docs/installation/kubectl/ |
 | RabbitMQ Cluster Operator（K8S） | **2.23.3**（清单 `https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml`，镜像 `ghcr.io/rabbitmq/cluster-operator:2.23.3`） | https://github.com/rabbitmq/cluster-operator/releases ；https://www.rabbitmq.com/kubernetes/operator/install-operator |
+
+## Gateway API（入口与网格路由，核实日期 2026-11-27，Asia/Shanghai）
+
+ingress-nginx 社区已停止维护。本项目从来没有用过 ingress-nginx 或 Ingress 资源；K8S 的入口与网格内路由都迁到了 Kubernetes Gateway API。以下每条都来自官方发布物或源码，并在 kind 上实测（`deploy/k8s/README.md` 第 12 节）。
+
+| 项目 | 核实结论 | 来源 |
+|---|---|---|
+| Gateway API 最新稳定版 | **v1.7.0**（2026-10-29）；上一个稳定版 v1.6.3（2026-10-06） | https://github.com/kubernetes-sigs/gateway-api/releases |
+| standard 通道包含的 CRD（v1.7.0） | GatewayClass、Gateway、HTTPRoute、GRPCRoute、ReferenceGrant、BackendTLSPolicy、ListenerSet、TCPRoute、TLSRoute、UDPRoute（均为 v1），外加一个 ValidatingAdmissionPolicy `safe-upgrades`（阻止降级到 v1.6 及以下） | `standard-install.yaml`（同上发布页附件） |
+| HTTPRoute 超时 | `rules[].timeouts.request` / `backendRequest`，standard 通道 | GEP-1742 https://gateway-api.sigs.k8s.io/geps/gep-1742/ |
+| HTTPRoute 重试 | `rules[].retry`（`attempts` / `codes` / `backoff`）在 **v1.7.0 进入 standard 通道**；语义为"只重试后端没有处理的请求" | 发布说明 https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0 ；GEP-1731 https://gateway-api.sigs.k8s.io/geps/gep-1731/ |
+| GRPCRoute | v1（standard）规则字段只有 `matches` / `filters` / `backendRefs` / `name`，**没有 timeouts 与 retry**（experimental 通道也只多一个 `sessionPersistence`） | 从 v1.7.0 的 standard / experimental CRD schema 读出 |
+| Istio 1.32.0 对 Gateway API 入口的支持 | 支持；`PILOT_ENABLE_GATEWAY_API`、自动部署控制器、GatewayClass 控制器默认开启；GatewayClass `istio` 由 istiod 自动创建；按 Gateway 自动生成 Deployment / Service，可用 `infrastructure.parametersRef` 指向 ConfigMap 定制（键：`deployment` / `service` / `serviceAccount` / `horizontalPodAutoscaler` / `podDisruptionBudget`，HPA 与 PDB 只有出现对应键才创建） | https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/ ；源码 `pilot/pkg/features/experimental.go`、`pilot/pkg/config/kube/gatewaycommon/deploymentcontroller.go`（tag 1.32.0） |
+| Istio 1.32.0 对 GAMMA（parentRef 为 Service 的网格 HTTPRoute）的支持 | 支持（Gateway API 官方实现页："Istio also fully supports the GAMMA initiative"；Istio 文档 Mesh Traffic 一节） | https://gateway-api.sigs.k8s.io/implementations/ ；https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#mesh-traffic |
+| Istio 1.32.0 如何翻译 HTTPRoute 重试 / 超时 | `retry` 出现时 retryOn 固定为 `connect-failure,refused-stream,unavailable,cancelled`（再加 `codes`），`attempts` 缺省 2；`timeouts.request` → 路由超时；`backendRequest` 在有 retry 时为 perTryTimeout | 源码 `pilot/pkg/config/kube/gateway/conversion.go` 的 `convertHTTPRoute`（tag 1.32.0） |
+| Istio 1.32.0 如何翻译 GRPCRoute | `convertGRPCRoute` 只处理匹配、请求 / 响应头、镜像，不生成超时与重试 → 本项目 gRPC 端口也用 HTTPRoute | 同上 |
+| Istio 1.32.0 与 CRD 版本 | 官方文档的安装命令与 Istio 的 go.mod 都是 **v1.6.1**；Istio 只规定最低 CRD 版本（GRPCRoute ≥ v1.1、BackendTLSPolicy ≥ v1.4、TLSRoute ≥ v1.5、TCPRoute ≥ v1.6），没有上限。本仓库用 v1.7.0：kind 上 Gateway `Programmed=True`、9 个 HTTPRoute `Accepted` / `ResolvedRefs=True`，`istioctl analyze` 没有与 Gateway API 相关的告警，`istioctl proxy-config routes` 中的超时 / 重试与清单一致 | 源码 `go.mod`、`pkg/config/schema/gatewayapi/minimumversions.go`（tag 1.32.0） |
+| Apache APISIX Ingress Controller | 最新 **2.2.0**（2026-08-18），基于 Gateway API **1.6.0**；发布说明要求用 server-side apply 安装 **experimental** 通道的 v1.6.0 CRD；插件、消费者等要用它自己的 CRD 表达 | https://github.com/apache/apisix-ingress-controller/releases/tag/2.2.0 ；`go.mod`（tag 2.2.0） |
+
+入口方案的选择（Istio 实现 Gateway API，APISIX 继续 standalone）和理由见 [deploy/k8s/README.md](../deploy/k8s/README.md) 第 1 节。
 
 ## Go 模块（proxy.golang.org `@latest`）
 
