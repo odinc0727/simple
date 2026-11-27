@@ -67,6 +67,16 @@ outbox 消息超过重试上限被标记 dead，事件不会再自动投递。�
 消费者对某条消息达到投递上限（`x-delivery-limit`）后进入 `<queue>.dlq`。`scripts/dlq.sh list` / `peek <dlq>` 查看原因，
 修复消费者后 `replay`，或确认无用后 `purge`（[outbox-dlq.md §2](outbox-dlq.md)）。清空后告警 resolved。
 
+### RetentionJobStale
+order 服务每分钟调用一次 `ops.run_retention()`（[0026_retention.sql](../../db/migrations/0026_retention.sql)），
+超过 15 分钟没有一次成功（再持续 5 分钟）就告警。停了的后果：inbox / payment outbox / `ops.jobs` 只增不减，
+归档分区不再提前补建。先看 order 是否在跑（ServiceDown）和日志里的 `retention job failed`，
+再查 `select * from ops.jobs where job_name='ops.retention' order by started_at desc limit 5`。处置见 [outbox-dlq.md §5](outbox-dlq.md)。
+
+### RetentionJobErrors
+`ops.run_retention()` 报错，或返回的报告里 `errors` 非空（最常见：DEFAULT 分区里已有落在新月份范围内的行，补分区失败）。
+原因在 `ops.jobs` 的 `detail`（完整 JSON 报告）。处置见 [outbox-dlq.md §5](outbox-dlq.md)。
+
 ### UnroutedMessages
 有消息发布到 `simple.events` 但没有任何绑定匹配，被 alternate exchange 收进 `simple.events.unrouted`。
 通常是新事件类型缺少绑定或 routing key 拼写错误：`scripts/dlq.sh peek simple.events.unrouted` 查看 routing key，

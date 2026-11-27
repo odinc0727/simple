@@ -155,3 +155,54 @@ RabbitMQ 重启后各消费者自动重连（compose 两轮 stop/start 实测）
 - Go（order、inventory）：`Broker.Consume` 指数退避重连（1s → 15s）；
 - Python（notification）：显式重连循环 + 10s 连接超时；`/readyz` 在断线期间返回 `503 rabbitmq`，恢复后 8–12s 内回到 `ok`；
 - C（payment-adapter relay）：relay 线程检测连接失败后重连，期间 outbox 积压（见第 1 节）。
+
+## 5. 保留策略：outbox 归档、inbox 清理、归档分区
+
+迁移 [0026_retention.sql](../../db/migrations/0026_retention.sql) 新增 `ops.run_retention()`，order 服务每分钟调用一次
+（[services/order/retention.go](../../services/order/retention.go)）。每次调用每类最多处理 5000 行（有界的单个短事务），
+积压多时靠周期调用逐步追平。
+
+| 对象 | 规则 | 默认保留 | 为什么 |
+|---|---|---|---|
+| `order_svc.outbox` | 已投递（启用 Kafka 时两边都已投递）→ `ops.outbox_archive` | 1 天 | 原有任务 `ops.archive_published_outbox_v2`，不变 |
+| `payment_svc.outbox` | `status='published'` 且 `published_at` 超过保留期 → `ops.payment_outbox_archive`（新表，按月分区） | 1 天 | 与 order 一致；pending / dead 行不动 |
+| 四张 inbox（order / inventory / notification / analytics） | `received_at` 超过保留期的行删除 | 14 天 | inbox 是去重窗口：Kafka 主题保留 7 天，analytics 位点重置到 earliest 会重读 7 天内的事件，取 2 倍余量；RabbitMQ 的重复投递在秒级到分钟级 |
+| `ops.jobs` | `started_at` 超过保留期删除 | 14 天 | 每个任务每分钟一行 |
+| `ops.outbox_archive`、`ops.payment_outbox_archive` | 整月早于“当月 − 3 个月”的分区 DETACH + DROP | 3 个完整月 + 当月 | 整月删分区不产生死元组 |
+| `order_status_history` 与两张归档表 | 提前补建分区 | 当月 + 未来 3 个月 | 原来只在迁移时建一次，第 4 个月起会落进 DEFAULT 分区 |
+
+保留期都是过程参数，需要不同的值时直接调用：
+`CALL ops.run_retention(p_inbox_keep => interval '30 days', p_archive_months => 6)`（以 `app_owner` 或被授权的角色执行）。
+
+### 观察
+- `select job_name, status, started_at, affected, detail from ops.jobs where job_name = 'ops.retention' order by started_at desc limit 5`
+  ——`detail` 是过程返回的 JSON 报告（各类处理行数、删除的分区、`errors`）。
+- 指标（order 的 `/metrics`）：`ops_retention_rows_total{target}`、`ops_retention_partitions_dropped_total`、
+  `ops_retention_last_success_timestamp_seconds`、`ops_retention_errors_total`；告警 RetentionJobStale / RetentionJobErrors。
+- 表行数：`pg_stat_user_tables_n_live_tup{relname=~"outbox|inbox"}`（postgres_exporter）。
+
+### 实测（compose，2026-11-27，事务内造数后回滚）
+- 7000 行超过 1 天的已投递 payment outbox + 10 行新行：第 1 次调用归档 5000 行、第 2 次 2000 行、第 3 次 0 行，新行保留；
+  归档行全部落在 `ops.payment_outbox_archive_p202611`。
+- notification inbox 40.8 万行（其中 8000 行 20 天前）：取一批过期主键走 `notification_inbox_type_received_idx` 的跳跃扫描
+  （`Index Searches: 5`，0.9 ms）；一次 `run_retention` 删 5000 行耗时 34 ms。
+- 人为建的 2026-06 归档分区（早于截止月 2026-08-01）被 DETACH + DROP。
+- `order_svc` 角色可以执行过程，但直接 `SELECT payment_svc.outbox` 被拒绝（`permission denied for schema payment_svc`）。
+
+### 补分区失败（RetentionJobErrors，`errors` 里有 `… would be violated by some row`）
+说明 DEFAULT 分区里已有落在新月份范围内的行（任务停过太久）。在维护窗口里执行。compose 上用回滚事务实测：删掉 2026-12 分区、往 DEFAULT 写一行 12 月的数据后，
+`ensure_monthly_partitions` 报 `updated partition constraint for default partition … would be violated by some row`；
+执行下面这段后分区补建成功，那一行落回 `ops.outbox_archive_p202612`：
+```sql
+BEGIN;
+SET ROLE app_owner;
+CREATE TEMP TABLE moved (LIKE ops.outbox_archive) ON COMMIT DROP;
+WITH d AS (DELETE FROM ops.outbox_archive_default
+           WHERE created_at >= date_trunc('month', now()) RETURNING *)   -- 当月及以后本应有自己的分区
+INSERT INTO moved SELECT * FROM d;
+SELECT ops.ensure_monthly_partitions('ops.outbox_archive', 0, 3);
+INSERT INTO ops.outbox_archive SELECT * FROM moved;
+COMMIT;
+```
+文档：分区维护 https://www.postgresql.org/docs/current/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-MAINTENANCE
+

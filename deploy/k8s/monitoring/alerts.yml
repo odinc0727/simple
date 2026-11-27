@@ -118,6 +118,21 @@ groups:
         annotations:
           summary: "死信队列 {{ $labels.queue }} 有 {{ $value }} 条消息"
           runbook: docs/runbooks/alerts.md#deadletterqueuenotempty
+      # 保留策略任务（order 服务每分钟 CALL ops.run_retention，见 db/migrations/0026_retention.sql、services/order/retention.go）
+      #   停了 → inbox / payment outbox / ops.jobs 只增不减，归档分区不再补建（第 4 个月起落进 DEFAULT 分区）
+      - alert: RetentionJobStale
+        expr: time() - max(ops_retention_last_success_timestamp_seconds) > 900
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "保留策略任务已 {{ $value | humanizeDuration }} 没有成功运行"
+          runbook: docs/runbooks/alerts.md#retentionjobstale
+      - alert: RetentionJobErrors
+        expr: sum(increase(ops_retention_errors_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "保留策略任务 15 分钟内失败 {{ $value | humanize }} 次（ops.jobs 中 job_name='ops.retention' 的 detail 有原因）"
+          runbook: docs/runbooks/alerts.md#retentionjoberrors
       - alert: UnroutedMessages
         # simple.events 的 alternate-exchange 兜底队列：有消息说明发布了没有任何绑定的 routing key（拓扑缺失 / 拼写错误）
         #   https://www.rabbitmq.com/docs/ae
