@@ -8,7 +8,10 @@ https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival
 | `order.js` | order REST（:8080） | 下单为主，验证 outbox / 消费链路在压力下的表现 |
 | `graphql.js` | BFF GraphQL（直连 `bff:4000` 或经 APISIX） | 25% 类目列表（一半再翻第 2 页）、20% 搜索、15% 商品详情 + 相似推荐、30% 我的订单（1/3 再看订单详情与时间线）、10% 下单；429 单独计数 |
 
-参数：`-e RATE=200 -e DURATION=60s -e BASE_URL=… -e LOADTEST_KEY=… -e HOT_DATA=…`。
+参数：`-e RATE=200 -e DURATION=60s -e BASE_URL=… -e LOADTEST_KEY=… -e HOT_DATA=…`；`graphql.js` 另有 `-e WRITE_RATIO=0.1`
+（下单占比，默认 10%；`WRITE_RATIO=1` 时全部是下单，`RATE` 就是每秒下单数）。
+
+注意两种“每秒 300”：默认混合流量下 `RATE=300` 是每秒 300 次迭代、其中约 30 单/秒；`WRITE_RATIO=1 RATE=300` 才是每秒 300 单。
 
 ### 按真实数据集的热度抽样
 
@@ -95,6 +98,23 @@ $ kubectl -n simple delete job k6-graphql      # 重跑前删除（Job 不可变
 
 Job 的 Pod 设置 `sidecar.istio.io/inject: "false"`：压测客户端不进网格，避免 sidecar 占用 CPU 干扰结果、
 以及 Job 结束后 sidecar 不退出导致 Job 不完成。
+
+### K8S 容量与 HPA（2026-11-27，kind 4 节点跑在 8 核 / 15 GiB 的单机上，medium 数据集，HPA 已启用）
+
+| 场景（集群内 k6 Job，经入口网关） | 结果 |
+| --- | --- |
+| 混合 `RATE=300` × 120s（约 30 单/秒） | 44224 请求 0 失败，36001 次迭代（300.0/s），p95 15.03ms，placeOrder p95 31.64ms；3599 单，`scripts/reconcile.sh --target k8s` → RECONCILE OK |
+| 纯下单 `WRITE_RATIO=1 RATE=60` × 60s | 3601 单 0 失败，placeOrder p95 35.27ms |
+| 纯下单 `RATE=100` × 60s | 6001 单 0 失败，placeOrder p95 35.81ms |
+| 纯下单 `RATE=150` × 60s（order 已扩到 3、inventory 2→3、bff 3） | 14.2% 检查失败（349 个 HTTP 失败 + 857 个业务错误），丢弃 515 次迭代，placeOrder p95 3.01s |
+| 纯下单 `RATE=300` × 120s | 65.5% 检查失败，APISIX 返回 503 约 1 万次，丢弃 8067 次迭代 |
+
+- 纯下单的瓶颈在 order → inventory 的预占：失败时 order 日志是 `inventory reserve failed`（DeadlineExceeded / Canceled），
+  随后 bff → order 出现 `UO`（连接池溢出）/`UT`，再被异常检测摘除（`UH`），APISIX → bff 也变成 `UH` 503（`istio_requests_total` 按 response_flags 统计）。
+  这是保护机制在超载时按设计削峰；在这台机器上能稳定承受的纯下单速率在 100 到 150 单/秒之间，没有再细分。
+- HPA 实测扩容（`kubectl get events --field-selector reason=SuccessfulRescale`）：bff 1→3、order 1→2→3、inventory 1→2→3、notification 1→3；
+  负载结束约 3 分钟（`scaleDown.stabilizationWindowSeconds: 180`）后缩回 1。入口网关与 APISIX 在混合 300/s 下 CPU 为 75% / 71%（目标 80%），没有扩容。
+- 辅助：`kubectl get hpa -A -w`；扩容事件见上；HPA 告警 `HpaMaxedOut` / `HpaMetricsUnavailable`（docs/runbooks/alerts.md）。
 
 ## 观察什么
 
