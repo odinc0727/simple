@@ -14,7 +14,10 @@ UNION ALL SELECT 'fk stock.warehouse',        count(*) FROM inventory_svc.stock 
 UNION ALL SELECT 'fk reservations.stock',     count(*) FROM inventory_svc.reservations r WHERE NOT EXISTS (SELECT 1 FROM inventory_svc.stock s WHERE s.product_id = r.product_id AND s.warehouse_id = r.warehouse_id)
 UNION ALL SELECT 'fk notifications.customer', count(*) FROM notification_svc.notifications n WHERE NOT EXISTS (SELECT 1 FROM catalog.customers c WHERE c.id = n.customer_id)
 -- 跨服务引用（无外键，但业务上必须对得上）
-UNION ALL SELECT 'reservation→order',         count(*) FROM inventory_svc.reservations r WHERE NOT EXISTS (SELECT 1 FROM order_svc.orders o WHERE o.id = r.order_id)
+-- 只检查仍占着库存的预占（held / confirmed）：下单时先预占库存、再写订单，写订单失败（例如客户不存在触发外键错误）时
+--   order 服务会立即把预占改成 released（补偿），这样的 released / expired 预占没有对应订单是正常的。
+--   在 K8S 上先手工下过失败的单、再加载数据集时实测遇到 3 条这样的记录（2026-11-27）。
+UNION ALL SELECT 'reservation→order',         count(*) FROM inventory_svc.reservations r WHERE r.status IN ('held','confirmed') AND NOT EXISTS (SELECT 1 FROM order_svc.orders o WHERE o.id = r.order_id)
 UNION ALL SELECT 'payment→order',             count(*) FROM payment_svc.payments p WHERE NOT EXISTS (SELECT 1 FROM order_svc.orders o WHERE o.id = p.order_id)
 UNION ALL SELECT 'history→order',             count(*) FROM order_svc.order_status_history h WHERE NOT EXISTS (SELECT 1 FROM order_svc.orders o WHERE o.id = h.order_id)
 -- 不变量

@@ -1,19 +1,33 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 压测 / 演练后的端到端对账（compose）：订单 ↔ outbox ↔ RabbitMQ/Kafka 消费者 inbox ↔ 预占 ↔ 库存 ↔ 通知
-#   用法：scripts/reconcile.sh '<起始时间 timestamptz>'     例：scripts/reconcile.sh "$(date -u +%FT%TZ)"
+# 压测 / 演练后的端到端对账（compose 或 K8S）：订单 ↔ outbox ↔ RabbitMQ/Kafka 消费者 inbox ↔ 预占 ↔ 库存 ↔ 通知
+#   用法：scripts/reconcile.sh [--target compose|k8s] '<起始时间 timestamptz>'     例：scripts/reconcile.sh "$(date -u +%FT%TZ)"
+#   --target k8s：经 kubectl exec 到 CNPG 当前主库执行（与 scripts/seed-load.sh --target k8s 相同），
+#     Kafka 积压取自 kind 映射的 Prometheus（127.0.0.1:19090）；默认 compose
 #   先等 outbox 两条投递链路排空（最多 180s），再对“起始时间之后创建的订单”逐项核对；任何一项非 0 → 退出码 1。
 #   库存核对是全量的：stock.reserved 必须等于该 (商品, 仓库) 上 held + confirmed 预占之和。
 # 写法：全部是集合运算（先聚合再关联）。逐行关联子查询的旧写法在真实数据集（8.8 万库存行 × 105 万预占，
 #   预占表没有 (product_id, warehouse_id) 索引）上 120s 超时仍未完成，集合写法约 0.4s（docs/db-performance.md）。
-# Kafka 消费积压取自 Prometheus（--profile obs）：sum(kafka_consumergroup_lag)。
+# Kafka 消费积压取自 Prometheus（compose 需 --profile obs；K8S 为 Strimzi 的 Kafka Exporter）：sum(kafka_consumergroup_lag)。
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
-# shellcheck source=lib/compose-ha.sh
-source scripts/lib/compose-ha.sh
-SINCE="${1:?usage: scripts/reconcile.sh '<since timestamptz>'}"
-psql_() { pg_exec psql -U postgres -d simple -v ON_ERROR_STOP=1 -At -v since="$SINCE" "$@"; }
+target=compose
+if [[ "${1:-}" == --target ]]; then target=$2; shift 2; fi
+SINCE="${1:?usage: scripts/reconcile.sh [--target compose|k8s] '<since timestamptz>'}"
+case "$target" in
+  compose)
+    # shellcheck source=lib/compose-ha.sh
+    source scripts/lib/compose-ha.sh
+    PROM_URL=localhost:9090
+    psql_() { pg_exec psql -U postgres -d simple -v ON_ERROR_STOP=1 -At -v since="$SINCE" "$@"; } ;;
+  k8s)
+    NS=${NS:-simple}
+    PRIMARY="$(kubectl -n "$NS" get cluster postgres -o jsonpath='{.status.currentPrimary}')"
+    PROM_URL=127.0.0.1:19090
+    psql_() { kubectl -n "$NS" exec -i "$PRIMARY" -c postgres -- psql -U postgres -d simple -v ON_ERROR_STOP=1 -At -v since="$SINCE" "$@"; } ;;
+  *) echo "--target must be compose or k8s" >&2; exit 2 ;;
+esac
 
 for _ in $(seq 1 60); do
   # 只数 pending / dead，各自命中部分索引（outbox_pending_idx / outbox_dead_idx / payment_outbox_*_idx）。
@@ -60,7 +74,7 @@ SELECT 'orders='                     || (SELECT count(*) FROM o)
 SQL
 )"
 echo "$out"
-lag="$(curl -fs 'localhost:9090/api/v1/query?query=sum(kafka_consumergroup_lag)' 2>/dev/null \
+lag="$(curl -fs "$PROM_URL/api/v1/query?query=sum(kafka_consumergroup_lag)" 2>/dev/null \
   | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else "n/a")' 2>/dev/null || echo n/a)"
 echo "kafka_lag=$lag"
 # orders / created_events 之外的计数都必须为 0；created_events 必须等于 orders
