@@ -1,33 +1,42 @@
-# Kubernetes 部署（kind + Istio + APISIX + Prometheus）
+# Kubernetes 部署（kind + Istio + Gateway API + APISIX + Prometheus）
 
 本目录把 compose 中的同一套镜像部署到本地 kind 集群，并在其上演示 **网关限流 / 网关熔断**（APISIX）与
-**网格熔断 / 异常检测 / 重试 / 超时**（Istio）。以下所有命令与结果均在开发机（box，Linux 6.12，8 vCPU / 15 GiB）上
+**网格熔断 / 异常检测 / 重试 / 超时**（Gateway API HTTPRoute + Istio）。南北向入口与东西向路由都用 Kubernetes **Gateway API**（Istio 实现）；
+项目没有使用过 ingress-nginx，也不使用 Ingress 资源。注意：APISIX 与入口网关**只存在于 K8S**，compose 栈里没有网关。以下所有命令与结果均在开发机（box，Linux 6.12，8 vCPU / 15 GiB）上
 实际执行过（2026-11-26，Asia/Shanghai）；未验证的部分在文末单独列出。
 
 ## 1. 组成
 
 | 目录 | 内容 | 官方文档 |
 |---|---|---|
-| `kind/cluster.yaml` | 1 控制面 + 3 worker；kube-proxy **nftables** 模式；端口映射 18080→APISIX(30080)、19090→Prometheus(30090)、13000→Grafana(30300) | https://kind.sigs.k8s.io/docs/user/configuration/ |
+| `kind/cluster.yaml` | 1 控制面 + 3 worker；kube-proxy **nftables** 模式；端口映射 18080→入口网关(NodePort 30080)、19090→Prometheus(30090)、13000→Grafana(30300) | https://kind.sigs.k8s.io/docs/user/configuration/ |
 | `istio/istio-operator.yaml` | istioctl 安装：minimal（仅 istiod）、JSON 访问日志、指标合并、原生 sidecar、**原生 nftables**、proxyStatsMatcher | https://istio.io/latest/docs/setup/install/istioctl/ |
 | `prometheus/values.yaml` | prometheus-community/prometheus chart 值（按注解抓取 + 抓取 Istio 合并指标） | https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus |
 | `base/` | 命名空间（`simple` 开启 sidecar 注入）、PostgreSQL/RabbitMQ 单实例 StatefulSet、迁移 Job、10 个应用 | https://kubectl.docs.kubernetes.io/references/kustomize/ |
-| `mesh/` | PeerAuthentication（STRICT mTLS）、DestinationRule（连接池 + 异常检测）、VirtualService（超时 + 重试） | https://istio.io/latest/docs/reference/config/networking/ |
-| `gateway/` | APISIX 3.21 standalone（YAML 配置，无 etcd）：limit-req / limit-count / limit-conn / api-breaker / prometheus / request-id / **opentelemetry**；压测专用路由 `graphql-loadtest`（key-auth 消费者 `loadtest`，按消费者计数） | https://apisix.apache.org/docs/apisix/deployment-modes/#standalone |
+| `mesh/` | PeerAuthentication（STRICT mTLS）、DestinationRule（连接池 + 异常检测，保留在 Istio 资源里）、`http-routes.yaml`（GAMMA HTTPRoute：超时 + 重试，取代原 VirtualService） | https://gateway-api.sigs.k8s.io/docs/mesh/mesh-overview/ ，https://istio.io/latest/docs/reference/config/networking/ |
+| `gateway/` | `ingress.yaml`：Gateway API 入口（Gateway `simple-ingress` + HTTPRoute `apisix`，Istio 自动部署 2 副本入口网关 + PDB，NodePort 30080）；APISIX 3.21 standalone（2 副本 + PDB，ClusterIP，仅接收网格 mTLS；YAML 配置，无 etcd）：limit-req / limit-count / limit-conn / api-breaker / prometheus / request-id / **opentelemetry**；压测专用路由 `graphql-loadtest`（key-auth 消费者 `loadtest`，按消费者计数） | https://apisix.apache.org/docs/apisix/deployment-modes/#standalone |
 | `observability/` | 命名空间 `observability`（不注入 sidecar）：OTel Collector DaemonSet（OTLP + 采集 `/var/log/pods`）、Tempo、Loki、Grafana（预置数据源与“simple 总览”看板，复用 compose 配置） | https://opentelemetry.io/docs/collector/ |
 | `kafka/` | 命名空间 `kafka`（不注入 sidecar）：Strimzi 管理的 Kafka 4.3.2（KRaft，单个 broker+controller 节点池，5Gi PVC）、Kafka Exporter（消费组 lag）、KafkaTopic `simple.order-events`（6 分区）；`strimzi-values.yaml` 为 Operator 的 Helm 值 | https://strimzi.io/docs/operators/latest/deploying |
 | `components/kafka-analytics/` | Kustomize Component：analytics Deployment（Kafka 消费者，进网格）+ 给 order 加 `KAFKA_BROKERS` 打开 Kafka relay | https://kubectl.docs.kubernetes.io/guides/config_management/components/ |
-| `loadtest/` | 集群内 k6 Job（不注入 sidecar），经 APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
-| `overlays/kind/` | 汇总 base / mesh / gateway / observability / kafka + kafka-analytics 组件，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
+| `loadtest/` | 集群内 k6 Job（不注入 sidecar），经入口网关 → APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
+| `overlays/kind/` | 汇总 base / mesh（含 Gateway API 路由）/ gateway（含入口 Gateway）/ observability / kafka + kafka-analytics 组件，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
 | `demos/` | 故障演练清单：`pricing-faulty.yaml`（异常检测）、`pricing-slow.yaml`（超时）、`promotion-dead.yaml`（TCP consecutiveGatewayErrors）、`recommendation-tight-pool.yaml`（连接池溢出） | |
 
 为什么是这些选择：
 - **kube-proxy nftables + Istio nativeNftables**：开发机内核未编译 `xt_statistic` / `xt_owner`（`CONFIG_NETFILTER_XT_MATCH_OWNER is not set`），
   iptables 模式的 kube-proxy 与 istio-init 都会失败；nftables 模式不依赖这些 xtables 扩展。
   https://kubernetes.io/docs/reference/networking/virtual-ips/#proxy-mode-nftables ，https://istio.io/latest/news/releases/1.27.x/announcing-1.27/ （Native nftables Support in Sidecar Mode）
+- **入口方案：Gateway API 由 Istio 实现，APISIX 继续 standalone**（而不是 APISIX Ingress Controller）。理由（均已核实，见 docs/VERSIONS.md「Gateway API」）：
+  1. APISIX Ingress Controller 2.2.0 基于 Gateway API 1.6.0，要求 experimental 通道 CRD，并把限流 / 熔断 / 鉴权 / 追踪改写成它自己的 CRD
+     （PluginConfig / Consumer…）；现有 `apisix.yaml` 是已经实测过的单一来源，改写要重新验证全部插件行为，收益只是换一个入口 API。
+  2. Istio 1.32 已经在跑（网格），它的 Gateway API 实现支持 standard 通道、自动生成入口网关 Deployment/Service，并可用 ConfigMap 加 PDB / 多副本，
+     同一个控制面同时服务入口与网格路由（GAMMA），不增加新的控制器。
+  3. 入口网关只做接入、负载均衡、总超时与"未处理请求"重试；路由级限流 / 熔断 / key-auth / 追踪仍由 APISIX 决定，效果不变（第 3 节实测）。
+  代价：多一跳（入口网关 → APISIX；没有做迁移前后同条件的对比压测，300/s 下端到端 p95 约 14ms，见第 12 节）。compose 没有 APISIX，原来就不存在"compose 与 K8S 共用路由"，此处如实写明。
+- **mesh 路由用 HTTPRoute 而不是 GRPCRoute**：GRPCRoute v1 没有 timeouts / retry 字段，Istio 1.32 也不为它生成超时与重试（docs/VERSIONS.md）。
 - **Istio 用 istioctl 而非 Helm**：核实时官方 Helm 仓库尚无 1.32.0 chart（见 `docs/VERSIONS.md`）。
-- **APISIX 进网格**：`gateway` 命名空间也注入 sidecar（PERMISSIVE 接收外部流量），上游 `pass_host: node`，
-  因此 APISIX → bff/web 走 mTLS 并受 DestinationRule/VirtualService 约束。
+- **APISIX 进网格**：`gateway` 命名空间也注入 sidecar；入口网关 → APISIX 走 mTLS，APISIX 的 PeerAuthentication 为 STRICT（实测集群内不带 sidecar 的明文请求被拒）；
+  上游 `pass_host: node`，因此 APISIX → bff/web 走 mTLS 并受 DestinationRule / HTTPRoute 约束。
 - **OTel**：base 中 `OTEL_SDK_DISABLED=true`（可单独部署 base 而无需 Collector）；overlays/kind 打开并指向
   `otel-collector.observability`（Go/Python/Node 走 OTLP/gRPC :4317，C/C++ 走 OTLP/HTTP :4318/v1/traces）。
 - **Kafka（M8）用 Strimzi 部署**：Operator 由 Helm 安装（chart 自带 CRD，必须先于 Kustomize 中的 Kafka CR），Kafka 放在独立命名空间
@@ -43,7 +52,7 @@
 #   手工 kustomize apply 前也要先跑这两个脚本，否则 Pod 停在 CreateContainerConfigError（找不到 Secret）。详见 docs/secrets.md
 # 先在 compose 中构建镜像（脚本只 kind load 本地 simple/* 镜像，公共镜像由节点直接拉取）
 docker compose -f deploy/compose/compose.yaml build
-scripts/k8s-up.sh                         # 约 5 分钟：kind → istioctl → helm prometheus → kustomize apply → 等待就绪
+scripts/k8s-up.sh                         # 约 6 分钟：kind → Gateway API CRD → istioctl → helm prometheus → … → kustomize apply → 等待就绪（实测 5 分 48 秒）
 kubectl -n simple get pods                # 每个应用 2/2（应用 + istio-proxy 原生 sidecar），migrate Job Completed
 kind delete cluster --name simple         # 清理
 ```
@@ -72,14 +81,14 @@ key → 401 `Invalid API key in request`。Grafana：生成的 admin 密码可�
 # 限流：100 个请求、并发 50
 seq 1 100 | xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code}\n' localhost:18080/graphql \
   -H 'content-type: application/json' -d '{"query":"{ __typename }"}' | sort | uniq -c
-#   实测：27 × 200，73 × 429
+#   实测（迁到 Gateway API 入口后重跑）：44 × 200，56 × 429
 curl -si localhost:18080/graphql -H 'content-type: application/json' -d '{"query":"{ __typename }"}' | grep -i x-ratelimit
 #   x-ratelimit-limit: 600 / x-ratelimit-remaining: 599 / x-ratelimit-reset: 60
 
 # 网关熔断：让 bff 没有可用实例
 kubectl -n simple scale deploy/bff --replicas=0
 for i in $(seq 6); do curl -s localhost:18080/graphql -H 'content-type: application/json' -d '{"query":"{ __typename }"}'; echo; done
-#   实测：前 3 次 "no healthy upstream"（503，来自 sidecar），之后 3 次直接由 api-breaker 返回
+#   实测（Gateway API 入口，第 12 节）：前几次 "no healthy upstream"（503，来自 sidecar），随后由 api-breaker 直接返回
 #   {"errors":[{"message":"upstream circuit open","extensions":{"code":"UNAVAILABLE"}}]}（503，不再打到上游）
 kubectl -n simple scale deploy/bff --replicas=1     # 恢复后半开试探成功，之后 8/8 返回 200
 ```
@@ -107,7 +116,7 @@ upstream_rq_retry: 5 / upstream_rq_retry_success: 5   # 命中坏实例的 5 次
 ```
 注意：存储函数 `order_svc.place_order` 有每客户每分钟 30 单的业务配额（`p_max_per_minute`，见 `db/migrations/0005_order.sql`），演示时每分钟每客户不要超过 30 单，否则返回 `order_quota_exceeded`。
 
-## 5. 演示 3：VirtualService 超时 + 应用降级
+## 5. 演示 3：HTTPRoute 超时 + 应用降级
 
 `demos/pricing-slow.yaml` 部署一个“卡住”的 pricing（nginx 代理到不可路由地址 192.0.2.1）。为了让它成为唯一端点，
 并区分是网格超时还是应用 deadline，临时把真 pricing 缩到 0、把 order 的 `PRICING_TIMEOUT` 调到 2s：
@@ -118,7 +127,7 @@ kubectl -n simple scale deploy/pricing --replicas=0
 kubectl -n simple set env deploy/order PRICING_TIMEOUT=2s
 # 下单（同上）→ 实测 HTTP 201，"pricing_degraded": true，耗时 0.5–1.1s（order 应用内对 Quote 有一次重试）
 kubectl -n simple logs deploy/order -c istio-proxy | grep PricingService
-#   {"path":"/simple.pricing.v1.PricingService/Quote","response_flags":"UT","duration":301,...}   ← VS timeout: 300ms 生效
+#   {"path":"/simple.pricing.v1.PricingService/Quote","response_flags":"UT","duration":301,...}   ← HTTPRoute timeouts.request: 300ms 生效
 kubectl -n simple logs deploy/order -c order | grep degrade
 #   "pricing unavailable, degrade to list price" err="rpc error: code = DeadlineExceeded ..."
 # 恢复
@@ -126,9 +135,9 @@ kubectl delete -f deploy/k8s/demos/pricing-slow.yaml
 kubectl -n simple scale deploy/pricing --replicas=2
 kubectl -n simple set env deploy/order PRICING_TIMEOUT=300ms
 ```
-统计：`upstream_rq_timeout` 递增，`upstream_rq_retry` 也递增（perTryTimeout 150ms 到期后的重试）。
+统计：`upstream_rq_timeout` 递增。迁到 HTTPRoute 后 `upstream_rq_retry` **不再**因超时递增（见第 12 节：Gateway API 的重试不含 reset，单次尝试超时不重试）。
 
-> 为什么不用 VirtualService `fault.delay` 演示超时：Envoy 的 fault 过滤器位于 router 之前，注入的延迟**不计入**路由超时。
+> 为什么不用 Istio 的故障注入（VirtualService `fault.delay`，Gateway API 没有对应字段）演示超时：Envoy 的 fault 过滤器位于 router 之前，注入的延迟**不计入**路由超时。
 > 实测 delay=1s 时请求耗时 ~1s 且成功（`response_flags: DI`），因此改用真实的慢上游。
 > https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_filters/fault_filter
 
@@ -240,8 +249,75 @@ kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
 实测（2026-11-25，UTC-8）：重建前 trace `b2e4ee65…` 写入，删除 4 个 Pod 后：Prometheus 在 T0 的 `sum(analytics_events_total)`
 仍为 1217；Tempo 仍返回该 trace 的 67 个 span；Loki 仍查到 5 行带该 trace_id 的日志；Grafana 手工创建的文件夹仍在。
 
-## 12. 未验证 / 限制
+## 12. Gateway API 迁移（入口 + 网格）：验证记录
+
+2026-11-27（Asia/Shanghai）在 box 上用 `scripts/k8s-up.sh` 从零重建 kind 后实测（用时 5 分 48 秒，退出码 0）。版本与来源见 docs/VERSIONS.md「Gateway API」。
+
+**资源状态**：Gateway `simple-ingress` `Accepted / Programmed / ResolvedRefs = True`，监听器 `attachedRoutes=1`；9 个 HTTPRoute（`apisix` + 8 个网格路由）
+全部 `Accepted / ResolvedRefs = True`；集群里没有 VirtualService、没有 Ingress；`istioctl analyze -A` 没有与 Gateway API 相关的告警。
+入口网关 `simple-ingress-istio` 与 APISIX 各 2 副本（分在不同 worker）、各有 PDB（minAvailable 1）。
+
+**映射（原 VirtualService → HTTPRoute，`istioctl proxy-config routes` 核对）**：
+
+| 服务（端口） | 超时 request / backendRequest | 重试 | Envoy 实际生成（retryOn 均为 connect-failure,refused-stream,unavailable,cancelled） |
+|---|---|---|---|
+| pricing 8001 | 300ms / 300ms | 2 | timeout 0.3s，n=2，perTry 0.3s |
+| risk 8003 | 150ms / 100ms | 1 | timeout 0.15s，n=1，perTry 0.1s |
+| recommendation 8004 | 200ms / 200ms | 2 | timeout 0.2s，n=2，perTry 0.2s |
+| inventory 8080 / 9090 | 2s / 1s | 2 | timeout 2s，n=2，perTry 1s |
+| order 8080 / 9090 | 3s / 1500ms | 2 | timeout 3s，n=2，perTry 1.5s |
+| bff 4000 | 10s / 10s | 1 | timeout 10s，n=1，perTry 10s |
+
+- **能平移**：路由总超时、重试次数、单次尝试超时（`backendRequest`）、按"后端未处理"的条件重试。
+- **不能平移（已写在 `mesh/http-routes.yaml` 头部）**：原 pricing / recommendation 的 `retryOn: reset`。Envoy 把"单次尝试超时"算作 reset，
+  所以原配置是"150ms 没回就换实例再试一次"。Gateway API 的 retry 条件里没有 reset：第一版照搬 `backendRequest: 150ms`，实测慢 pricing 时
+  访问日志 `UT`、耗时 ≈150ms、`upstream_rq_retry` 不增长——总预算被砍半。因此这两条路由把 `backendRequest` 设成与 `request` 相同
+  （重测：`UT`、301ms），放弃"超时换实例重试"（只读调用，应用侧有重试与降级）。
+- **没有要平移的内容**：权重分流（原 VirtualService 没有）。**仍在 Istio 资源里**：DestinationRule（连接池 / 异常检测 / 负载均衡）、PeerAuthentication STRICT。
+- **bRPC**：pricing / risk 的同端口 gRPC + HTTP 由 Service 端口 `appProtocol: grpc` 决定（Envoy 按 HTTP/2 处理），HTTPRoute 生效（上表 8001 / 8003 的路由）；
+  promotion 是 baidu_std 私有协议，端口 `tcp`，`istioctl proxy-config listeners` 显示 `tcp_proxy` → 仍是 TCP 代理，没有路由，异常检测演练正常。
+
+**入口行为**（宿主机 `127.0.0.1:18080`，经 Gateway API 入口网关 → APISIX）：
+- 前端 200；GraphQL 200；`GRAPHQL SMOKE OK`；浏览器 e2e `E2E OK`；`scripts/verify-tracing.sh` → `TRACING OK`（apisix、bff、order、inventory、notification、pricing、promotion、risk、recommendation、payment-adapter、analytics 共 11 个服务在同一 trace）。
+- 限流：100 请求 / 并发 50 → 44 × 200，56 × 429；`x-ratelimit-limit: 600` 头正常。key-auth：正确 key 100 × 200，错误 key 401。
+- APISIX 熔断（bff 缩到 0）：先 5 次 sidecar 的 `no healthy upstream`（503），随后 api-breaker 直接返回 `upstream circuit open`；恢复后 8/8 返回 200。
+- **迁移中发现并修复**：APISIX 在 sidecar 后面，所有请求的 `remote_addr` 都是 127.0.0.6，按 IP 的限流退化成全局限流。`config.yaml` 加了 `real_ip_header: X-Forwarded-For` +
+  `real_ip_recursive` + 只信任本机 sidecar；之后集群内不同 Pod 的请求在 APISIX 访问日志里是各自的 IP，客户端伪造的 `X-Forwarded-For: 1.2.3.4` 不会被采用。
+  经 kind NodePort 进来的宿主机流量被 kube-proxy SNAT，仍是同一个节点地址（kind 限制）。
+- APISIX Service 现在是 ClusterIP + PeerAuthentication STRICT：集群内无 sidecar 的 Pod 访问 `apisix.gateway:9080` / `order.simple:8080` / `bff.simple:4000` 都被拒（curl 退出码 56），
+  访问入口网关 `simple-ingress-istio.gateway:80` 200。k6 因此改为打入口网关 Service。
+
+**网格演练（在 HTTPRoute 下重跑第 4–7 节）**：
+- 异常检测 + 重试：20 单全部 201、0 降级；`ejections_enforced_total: 1`，坏实例 `rq_error::5` 后 `/failed_outlier_check`；`upstream_rq_retry: 5 / retry_success: 5`。
+- 超时：慢 pricing 唯一端点，HTTP 201 + `pricing_degraded: true`；order sidecar 访问日志 `response_flags: UT`、`duration` 301ms，`upstream_rq_timeout` 递增。
+- promotion（TCP）：坏端点 `cx_connect_fail::5`、`/failed_outlier_check`，`ejections_enforced_consecutive_gateway_failure: 1`。
+- 连接池溢出：60/60 HTTP 200，300 个相似列表中 180 个降级为空，`upstream_rq_active_overflow` 663。
+
+**补测（此前只改了配置）**：`INVENTORY_TIMEOUT=2s` 在 order Deployment 里生效；CNPG 的 `shared_preload_libraries = pg_stat_statements,auto_explain`、`auto_explain.log_min_duration=200`、
+`sample_rate=0.1`、`pg_stat_statements` 已记录 3 万余次调用；把 `sample_rate` 临时调到 1 跑 250ms 的查询，Pod 日志里出现完整执行计划。
+`scripts/seed-load.sh --target k8s`：medium 数据集 COPY 71s（2 万商品 / 20.5 万客户 / 60 万订单）、校验、`VACUUM ANALYZE` 10s，`hot.json`（1 万客户样本）695 KB，`k6-hot` ConfigMap 创建成功；
+`scripts/reconcile.sh --target k8s` 是新加的 K8S 对账。副本 `postgres-2/3` 复制延迟 < 1ms，订单数一致。
+
+**压测与杀 Pod**（集群内 k6 Job，经入口网关 → APISIX，免限流消费者，300/s）：
+
+| 场景 | 请求数 | 失败 | p95 | max | dropped | 对账 |
+|---|---|---|---|---|---|---|
+| 稳态 120s ×3 | 44092 / 43969 / 44178 | 0 / 0 / 0 | 14.34 / 15.08 / 14.32 ms | 319 / 229 / 215 ms | 0 | 3582 / 3637 / 3529 单，全部一致，Kafka lag 0 |
+| 杀入口网关 Pod（优雅删除，第 30s） | 33101 | 0 | 14.07 ms | 174 ms | 0 | OK |
+| 杀入口网关 Pod（`--grace-period=0 --force`） | 33016 | 0 | 13.61 ms | 315 ms | 22 | OK |
+| 杀 APISIX Pod（优雅删除） | 33015 | 0 | 13.80 ms | 227 ms | 0 | OK |
+| 杀 APISIX Pod（强制） | 33037 | 0 | 13.23 ms | 336 ms | 20 | OK |
+
+kind 在 300/s 下没有资源问题（k6 `vus_max` 50）。杀 Pod 期间没有请求失败，入口网关到 APISIX 的 `upstream_rq_retry` 为 0：入口网关到 APISIX 的重试计数没有增长（只能说明这几次演练里没有需要重试的连接失败，没有分析原因）——这一点**没有**证明重试本身在入口网关上生效（只证明了清单与 Envoy 配置里有它）。
+替换 Pod 3–4 秒内 Ready。强制删除时的 20 余个 dropped_iterations 是 k6 在该瞬间的发压延迟，不是失败。
+
+**告警实弹**：APISIX 缩到 0：`ApisixDown`、`KubeDeploymentScaledToZero` 触发；约 90 秒后新的 `IngressGateway5xxRate` firing 并到达 alert-sink（入口网关对 APISIX 的 `503 UH`）；恢复副本后入口 200。
+
+## 13. 未验证 / 限制
 
 - 观测组件已改用 PVC（见第 11 节“观测数据持久化”），但仍是单副本 + 节点本地盘（local-path）；生产应让 Tempo / Loki 使用对象存储、Prometheus 用远端存储或 Thanos / Mimir。
 - Secret 由 `scripts/k8s-secrets.sh` 从开发机上的 `.env` 创建，etcd 未开启静态加密；生产做法（External Secrets Operator / Vault）见 docs/secrets.md。
-- PostgreSQL / RabbitMQ 为单实例 StatefulSet，仅供演示；生产建议使用 CloudNativePG、RabbitMQ Cluster Operator。
+- Gateway API：入口只有明文 HTTP 监听器（kind 只绑定 127.0.0.1）；没有 HTTPS / 证书。没有在入口网关上单独证明重试生效（见第 12 节）。
+- 没有做"迁移前 / 后同条件"的 p95 对比；没有验证 Gateway API 的权重分流（原来就没有这类路由）。
+- 入口网关的 HPA 没有配置（固定 2 副本）。
+- 备份 PVC `postgres-backups` 只有 2Gi，而 medium 数据集一次 `pg_dump` 就是 717 MB、保留 7 份——真实数据量下会写满；需要扩容或减少保留份数。

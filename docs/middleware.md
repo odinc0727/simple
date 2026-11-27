@@ -54,7 +54,8 @@ compose 与 K8S（kind，1 控制面 + 3 worker）列均为 2026-11-26（Asia/Sh
 | RabbitMQ Cluster Operator | ✅ | ✅ | 见官方清单 | ➖ | ➖ | — | — | ➖ |
 | cert-manager 1.21.3 | ✅（Operator 2.20+ 用来签 webhook 证书） | ✅ | 见官方清单 | ➖ | ➖ | — | — | ➖ |
 | Strimzi Cluster Operator | ✅ :8080/metrics | ✅ / ✅ | 384Mi | ➖ | ➖ | — | `kafka-broker`（调和失败、证书将过期） | ➖ |
-| APISIX 3.21（standalone） | ✅ prometheus 插件 :9091 | ✅ / ✅ | 512Mi | ➖ 单副本（演示） | ➖ 无状态（路由在 ConfigMap） | ✅ 中间件 | `gateway` | ➖ |
+| APISIX 3.21（standalone，2 副本） | ✅ prometheus 插件 :9091 | ✅ / ✅ | 512Mi | ✅ `minAvailable: 1` | ➖ 无状态（路由在 ConfigMap） | ✅ 中间件 | `gateway` | ➖ |
+| Gateway API 入口网关 `simple-ingress-istio`（Istio 自动部署的 Envoy，2 副本） | ✅ :15020（Istio 指标合并） | ✅ `/healthz/ready` | 512Mi | ✅ `minAvailable: 1` | ➖ 无状态 | ✅ 中间件（入口行） | `gateway`（`IngressGatewayDown`、`IngressGateway5xxRate`） | ➖ |
 | Istio 1.32 istiod | ✅ :15014 | ➖ 上游只有 readiness / ✅ | 1Gi | ➖ istioctl 默认 | ➖ | ✅ 中间件（网格 5xx、熔断） | `istio` | ➖ |
 | Prometheus 3.16 | ✅ 自抓 | ✅ / ✅ | 1Gi（reloader 64Mi） | ➖ | ✅ PVC | ✅ | `observability` | ➖ 指标可丢 |
 | Alertmanager 0.35.1 | ✅ :9093（Pod 注解） | ✅ / ✅ | 128Mi（reloader 64Mi） | ➖ | ✅ PVC 256Mi | ✅ Grafana 数据源 | `observability`（通知失败） | ➖ |
@@ -110,7 +111,7 @@ Go（pgxpool 定期健康检查）、Node（pg Pool 丢弃出错连接）与 Pyt
 
 ## 已知缺口（有意保留或受环境限制）
 
-- **APISIX** 在演示环境仍是单副本，PDB 对它没有意义。生产建议 ≥2 副本 + PDB，限流计数走 Redis Cluster（K8S 清单已如此配置）。
+- **APISIX 与入口网关**只存在于 K8S（compose 没有网关）。两者都是 2 副本 + PDB，限流计数 `limit-count` 走 Redis Cluster；`limit-req` / `limit-conn` 是每个副本各自的内存计数。入口网关没有配 HPA，监听器只有明文 HTTP。
 - **PVC 容量告警**：kind 的 local-path 卷不提供 `kubelet_volume_stats_*`，`KubePersistentVolumeFillingUp` 只经 promtool 单元测试验证，无法在本集群实测。
 - **备份**：只做了逻辑备份，与数据库在同一存储；未做 WAL 归档 / 时间点恢复与异地副本。compose 备份经当前 Patroni 主库；K8S 经 `postgres-rw`。
 - **compose 中 loki / tempo / otel-collector** 无容器级健康检查（见上）。

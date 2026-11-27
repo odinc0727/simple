@@ -120,7 +120,7 @@
 ## 7. 部署
 
 - **开发（第 1–4 阶段）**：`deploy/compose/compose.yaml`，`docker compose up -d` 一键起全部；可选 profile `obs`（Prometheus/Grafana/Tempo/Loki/Collector）、`load`（k6）。
-- **集群（第 5–6 阶段）**：kind（节点是容器，kube-proxy nftables 模式）→ istioctl 安装 Istio（minimal + 原生 nftables）、Helm 安装 Prometheus（prometheus-community/prometheus）；自研服务、PostgreSQL/RabbitMQ 单实例、Istio 策略与 APISIX（standalone，无 etcd）用 Kustomize（`deploy/k8s/base` + `mesh` + `gateway` → `overlays/kind`），一键脚本 `scripts/k8s-up.sh`。
+- **集群（第 5–6 阶段）**：kind（节点是容器，kube-proxy nftables 模式）→ 安装 Gateway API CRD（standard v1.7.0）→ istioctl 安装 Istio（minimal + 原生 nftables；Istio 同时是 Gateway API 的实现）、Helm 安装 Prometheus（prometheus-community/prometheus）；自研服务、PostgreSQL/RabbitMQ 单实例、Istio 策略 + Gateway API 路由与 APISIX（standalone，无 etcd；仅 K8S 有网关，compose 没有）用 Kustomize（`deploy/k8s/base` + `mesh` + `gateway` → `overlays/kind`），一键脚本 `scripts/k8s-up.sh`。
 
 ## 8. 目录结构
 

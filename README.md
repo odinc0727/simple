@@ -2,12 +2,12 @@
 
 Go · C++26（Apache bRPC）· C23 · Python · Node.js/TypeScript（GraphQL BFF）· React
 PostgreSQL 19（UUIDv7 / PostGIS / pgvector / 分区 / RLS）· RabbitMQ（Transactional Outbox + Inbox，主链路）· Kafka 4.4 KRaft（分析旁路）
-Docker Compose（开发）· kind + Istio + APISIX（集群）· Prometheus / Grafana / OpenTelemetry / Loki
+Docker Compose（开发，无网关）· kind + Istio + Gateway API + APISIX（集群）· Prometheus / Grafana / OpenTelemetry / Loki
 
 - 总体设计与路线图：[docs/PLAN.md](docs/PLAN.md)
 - 版本清单与来源：[docs/VERSIONS.md](docs/VERSIONS.md)
 - 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测、告警处置与演练、备份恢复）
-- Kubernetes 部署（kind + Istio + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
+- Kubernetes 部署（kind + Istio + Gateway API 入口与网格路由 + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
 - 中间件完善度清单（指标 / 健康检查 / 资源限制 / PDB / 持久化 / 看板 / 告警 / 备份）：[docs/middleware.md](docs/middleware.md)
 - 数据库慢查询 / 索引排查（真实规模数据集定义、pg_stat_statements、auto_explain、前后对比）：[docs/db-performance.md](docs/db-performance.md)
 - gRPC / bRPC 契约与代码生成：[proto/README.md](proto/README.md)
@@ -183,7 +183,7 @@ docker compose -f deploy/compose/compose.yaml stop pricing
 docker compose -f deploy/compose/compose.yaml stop recommendation
 ```
 
-网关限流 / 网关熔断（APISIX）与网格异常检测 / 重试 / 超时（Istio）演练见 [deploy/k8s/README.md](deploy/k8s/README.md)。
+网关限流 / 网关熔断（APISIX，仅 K8S）与网格异常检测 / 重试 / 超时（Gateway API HTTPRoute + Istio）演练见 [deploy/k8s/README.md](deploy/k8s/README.md)。
 
 ## CI 与单元测试
 

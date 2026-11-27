@@ -1,5 +1,7 @@
 # =============================================================================
 # APISIX 路由（standalone，文件末尾必须有 #END）
+#   仅 K8S 使用：compose 栈里没有 APISIX（浏览器经 nginx 的 web 容器访问 bff，压测直接打服务），
+#   所以本文件的限流 / 熔断 / key-auth 只在 kind 集群里生效。K8S 中它前面是 Gateway API 入口网关（ingress.yaml）。
 #   限流（漏桶，按请求速率）：  https://apisix.apache.org/docs/apisix/plugins/limit-req/
 #   限流（固定窗口，按次数）：  https://apisix.apache.org/docs/apisix/plugins/limit-count/
 #   并发限制：                  https://apisix.apache.org/docs/apisix/plugins/limit-conn/

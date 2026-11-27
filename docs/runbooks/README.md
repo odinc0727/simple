@@ -11,7 +11,7 @@
 | [compensation.md](compensation.md) | 补偿流程：支付失败取消订单、下单落库失败释放预占、预占 TTL 兜底 |
 | [alerts.md](alerts.md) | 每条 Prometheus 告警的含义与处置、Alertmanager / 通知接收、告警演练记录 |
 | [backup-restore.md](backup-restore.md) | PostgreSQL 每日备份（CronJob / 脚本）、恢复演练、灾难恢复步骤 |
-| [load-testing.md](load-testing.md) | k6 压测：compose 直压 / K8S 集群内 Job（经 APISIX，免限流消费者） |
+| [load-testing.md](load-testing.md) | k6 压测：compose 直压 / K8S 集群内 Job（经入口网关 → APISIX，免限流消费者；仅 K8S 有 APISIX） |
 | [ha-failover.md](ha-failover.md) | 数据层集群故障演练：k6 负载下硬杀 PG 主库 / Redis 主节点 / RabbitMQ 节点 / Kafka broker，记录切换耗时、失败请求、消息丢失与重复 |
 
 约定：

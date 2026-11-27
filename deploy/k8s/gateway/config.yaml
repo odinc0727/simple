@@ -1,5 +1,6 @@
 # =============================================================================
 # APISIX 3.21 配置（standalone / 数据面模式：路由来自 apisix.yaml 文件，无需 etcd 与 Admin API）
+#   仅 K8S 使用（compose 栈里没有 APISIX）
 #   部署模式：https://apisix.apache.org/docs/apisix/deployment-modes/#standalone
 #   配置项参考：https://github.com/apache/apisix/blob/release/3.21/conf/config.yaml.example
 # =============================================================================

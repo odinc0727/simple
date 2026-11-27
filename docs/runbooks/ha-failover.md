@@ -76,7 +76,7 @@ python3 scripts/ha-drill.py k8s all
 
 ## K8S 实测（2026-11-26，UTC+8，20 req/s，120s，第 30 秒杀节点）
 
-环境：同一台 box（8 CPU / 15 GB）上的 kind（1 控制面 + 3 worker）。CloudNativePG 3 实例（PG 19 镜像跑在 Operator 1.30.2 上，初始化 / 流复制 / 同步复制 / 故障切换均已跑通）、Redis 6 Pod、RabbitMQ Cluster Operator 3 节点、Strimzi 3 broker。入口经 APISIX（http://localhost:18080）。演练脚本在命名空间 `simple` 内起带 Istio sidecar 的 k6 Pod（STRICT mTLS）。
+环境：同一台 box（8 CPU / 15 GB）上的 kind（1 控制面 + 3 worker）。CloudNativePG 3 实例（PG 19 镜像跑在 Operator 1.30.2 上，初始化 / 流复制 / 同步复制 / 故障切换均已跑通）、Redis 6 Pod、RabbitMQ Cluster Operator 3 节点、Strimzi 3 broker。入口经 Gateway API 入口网关 → APISIX（http://localhost:18080；该次演练是在迁移到 Gateway API 之前，入口当时是 APISIX 直接暴露）。演练脚本在命名空间 `simple` 内起带 Istio sidecar 的 k6 Pod（STRICT mTLS）。
 
 | 组件 | 被杀节点 | 组件切换耗时 | 写成功+失败 / 读成功+失败 | 失败时间窗（相对杀节点） | 订单 DB / k6 201 | 未投递 RMQ/Kafka | inbox 缺失 | 重复投递（已去重） |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

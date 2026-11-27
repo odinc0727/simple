@@ -30,8 +30,8 @@ scripts/reconcile.sh "<压测开始时间>"   # 订单 / outbox / Kafka / 3 个 
 
 K8S（CNPG）：`scripts/seed-load.sh --target k8s`、`scripts/seed-restock.sh --target k8s`（经 `kubectl exec` 到当前主库执行；
 K8S 导出 1 万个客户样本，使 hot.json 小于 ConfigMap 的 1 MiB 上限），然后
-`kubectl -n simple create configmap k6-hot --from-file=hot.json=loadtest/data/hot.json --dry-run=client -o yaml | kubectl apply -f -`，
-k6 Job 把它挂到 `/scripts/data`（`optional: true`，不存在时用固定种子）。**K8S 路径未实测**（kind 集群已删除），只验证了 kustomize 渲染与 ConfigMap 大小（832 KB）。
+`kubectl -n simple create configmap k6-hot --from-file=hot.json=loadtest/data/hot.json --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -`，
+k6 Job 把它挂到 `/scripts/data`（`optional: true`，不存在时用固定种子）。K8S 路径已在 2026-11-27 实测：`seed-load.sh --target k8s`（COPY 71s、校验、VACUUM ANALYZE 10s）→ `seed-restock.sh --target k8s` → 创建 `k6-hot`（800 KB）。**ConfigMap 注解上限**：`kubectl apply` 的 client-side 模式会把整个对象写进 last-applied 注解（上限 256 KB）而报 `Too long`，上面的命令改用 `kubectl apply --server-side --force-conflicts -f -`（或首次直接 `kubectl create configmap`）。
 
 ## compose（实测）
 
@@ -50,14 +50,14 @@ $ docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=
 # 实测（C/C++ 埋点接入后）：18002 请求，0% 失败，p95 6ms，order_place p95 8.81ms，C/C++ 服务无重启
 ```
 
-## K8S：集群内 Job，经 APISIX + 免限流消费者（实测）
+## K8S：集群内 Job，经 Gateway API 入口网关 → APISIX + 免限流消费者（实测）
 
 为什么在集群内跑：从宿主机经 kind 端口映射压测，瓶颈常在 docker-proxy / NodePort，而不是被测系统。
 
 为什么需要"免限流消费者"：APISIX 普通 GraphQL 路由按客户端 IP 限流（limit-req / limit-count），
 集群内 k6 只有一个 Pod IP，会被很快限到 ~20 rps。`deploy/k8s/gateway/apisix.yaml` 中：
 
-- 路由 `graphql-loadtest`：`priority: 10`，`vars: [["http_x_loadtest_key", "~~", ".+"]]`（只有带头的请求命中）；
+- （仅 K8S：compose 没有 APISIX。）路由 `graphql-loadtest`：`priority: 10`，`vars: [["http_x_loadtest_key", "~~", ".+"]]`（只有带头的请求命中）；
 - `key-auth`（header `x-loadtest-key`）→ 消费者 `loadtest`，`limit-count` 按 `consumer_name` 计数、上限 1,000,000；
 - 该路由 opentelemetry 采样率 1%（避免压测流量淹没 Tempo）；
 - 密钥不在仓库里：`scripts/gen-secrets.py` 生成 `LOADTEST_KEY`（`deploy/compose/.env`），`scripts/k8s-secrets.sh` 把它写入
