@@ -441,6 +441,25 @@ groups:
         annotations:
           summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} 失败"
           runbook: docs/runbooks/alerts.md#kubejobfailed
+      # HPA 已到上限仍不够：副本数 = maxReplicas 持续 15 分钟（CPU 仍高于目标），说明容量规划或上限需要调整
+      #   kube-state-metrics HPA 指标：https://github.com/kubernetes/kube-state-metrics/blob/main/docs/metrics/workload/horizontalpodautoscaler-metrics.md
+      - alert: HpaMaxedOut
+        expr: |
+          kube_horizontalpodautoscaler_status_current_replicas{namespace=~"simple|gateway"}
+            >= kube_horizontalpodautoscaler_spec_max_replicas{namespace=~"simple|gateway"}
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "HPA {{ $labels.namespace }}/{{ $labels.horizontalpodautoscaler }} 已在上限 {{ $value }} 副本持续 15 分钟"
+          runbook: docs/runbooks/alerts.md#hpamaxedout
+      # HPA 拿不到指标（metrics-server 故障 / 容器没有 CPU request）：ScalingActive=false 时 HPA 不再扩缩容
+      - alert: HpaMetricsUnavailable
+        expr: kube_horizontalpodautoscaler_status_condition{namespace=~"simple|gateway",condition="ScalingActive",status="false"} == 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "HPA {{ $labels.namespace }}/{{ $labels.horizontalpodautoscaler }} 拿不到指标，已停止自动扩缩容"
+          runbook: docs/runbooks/alerts.md#hpametricsunavailable
       - alert: KubePodCrashLooping
         expr: increase(kube_pod_container_status_restarts_total[10m]) >= 3
         labels: { severity: warning }

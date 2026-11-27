@@ -1,0 +1,26 @@
+# =============================================================================
+# APISIX 的 HorizontalPodAutoscaler：2–4 副本，按 apisix 容器（不含 Istio sidecar）的 CPU 利用率
+#   说明与取值理由同 deploy/k8s/base/infra/hpa.yaml；下限 2 与 PDB（minAvailable 1）配合，单个 Pod 故障或排空时入口不中断。
+#   限流计数：limit-count 在 Redis Cluster 共享窗口，扩容不改变总配额；limit-req / limit-conn 是每副本内存计数，
+#   副本数变化时总上限随之变化（见 apisix.yaml 注释）。
+#   入口网关（Istio 生成的 simple-ingress-istio）的 HPA 不在这里：由 ingress.yaml 的 parametersRef 里 horizontalPodAutoscaler 键生成。
+#   https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/
+# =============================================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: apisix
+  namespace: gateway
+  labels: { app: apisix }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: apisix }
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: apisix
+        target: { type: Utilization, averageUtilization: 80 }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 180 }

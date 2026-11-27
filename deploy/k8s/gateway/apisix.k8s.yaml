@@ -1,7 +1,7 @@
 # APISIX 网关（独立命名空间 gateway，注入 sidecar 以 mTLS 访问 simple 命名空间）
 #   前面是 Gateway API 入口（ingress.yaml：Istio 入口网关 → HTTPRoute → 本 Service），APISIX 不再直接以 NodePort 暴露，
 #   只接收网格内 mTLS 流量（ingress.yaml 中的 PeerAuthentication STRICT）。
-#   2 副本 + PDB（以前是单副本，滚动重启 / Pod 故障时入口中断）。限流计数 limit-count 放在 Redis Cluster，
+#   HPA 2–4 副本 + PDB（以前是单副本，滚动重启 / Pod 故障时入口中断）。限流计数 limit-count 放在 Redis Cluster，
 #   多副本共享同一个窗口；limit-req / limit-conn 是每个副本各自的内存计数（见 apisix.yaml 注释）。
 apiVersion: v1
 kind: Namespace
@@ -16,7 +16,7 @@ metadata:
   namespace: gateway
   labels: { app: apisix }
 spec:
-  replicas: 2
+  # 不写 replicas：副本数由 HPA 管理（hpa.yaml，最少 2、最多 4）
   selector: { matchLabels: { app: apisix } }
   template:
     metadata:

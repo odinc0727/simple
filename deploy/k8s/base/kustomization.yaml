@@ -17,6 +17,7 @@ resources:
   - infra/postgres-exporter.yaml
   - infra/pdb.yaml
   - infra/postgres-backup.yaml
+  - infra/hpa.yaml
   - apps/promotion.yaml
   - apps/pricing.yaml
   - apps/risk.yaml

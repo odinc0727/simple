@@ -6,7 +6,7 @@ metadata:
   name: inventory
   labels: { app: inventory }
 spec:
-  replicas: 1
+  # 不写 replicas：副本数由 HPA 管理（deploy/k8s/base/infra/hpa.yaml）
   selector: { matchLabels: { app: inventory } }
   template:
     metadata:

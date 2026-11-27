@@ -24,10 +24,10 @@ metadata:
   name: simple-ingress-options
   namespace: gateway
 data:
-  # 2 副本，按节点打散（kind 有 3 个 worker）；入口网关是纯 Envoy，无状态
+  # 按节点打散（kind 有 3 个 worker）；入口网关是纯 Envoy，无状态。
+  #   不写 replicas：副本数交给下面的 HPA（写了的话 Istio 每次调和都会把副本数改回来，和 HPA 互相覆盖）。
   deployment: |
     spec:
-      replicas: 2
       template:
         spec:
           topologySpreadConstraints:
@@ -54,6 +54,20 @@ data:
           nodePort: 30080
         - port: 443
           nodePort: 30443
+  # HPA：2–4 副本，按 istio-proxy 容器 CPU（入口网关 Pod 里只有这一个容器）。Istio 把这里的内容合并到它生成的
+  #   HorizontalPodAutoscaler（scaleTargetRef 指向 simple-ingress-istio）上。
+  #   https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#automated-deployment
+  horizontalPodAutoscaler: |
+    spec:
+      minReplicas: 2
+      maxReplicas: 4
+      metrics:
+        - type: Resource
+          resource:
+            name: cpu
+            target: { type: Utilization, averageUtilization: 80 }
+      behavior:
+        scaleDown: { stabilizationWindowSeconds: 180 }
   # 自愿中断（节点排空、滚动升级）时至少保留 1 个入口网关副本；selector 由 Istio 模板按 gateway-name 标签生成
   podDisruptionBudget: |
     spec:

@@ -287,3 +287,32 @@ tests:
             exp_annotations:
               summary: "保留策略任务 15 分钟内失败 1 次（ops.jobs 中 job_name='ops.retention' 的 detail 有原因）"
               runbook: docs/runbooks/alerts.md#retentionjoberrors
+
+  # HPA 在上限持续 15 分钟才告警；指标不可用 10 分钟告警
+  - interval: 1m
+    input_series:
+      - series: 'kube_horizontalpodautoscaler_status_current_replicas{namespace="simple",horizontalpodautoscaler="bff"}'
+        values: '1 2 3x30'
+      - series: 'kube_horizontalpodautoscaler_spec_max_replicas{namespace="simple",horizontalpodautoscaler="bff"}'
+        values: '3x32'
+      - series: 'kube_horizontalpodautoscaler_status_condition{namespace="gateway",horizontalpodautoscaler="apisix",condition="ScalingActive",status="false"}'
+        values: '0 0 1x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HpaMaxedOut
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: HpaMaxedOut
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, horizontalpodautoscaler: bff }
+            exp_annotations:
+              summary: "HPA simple/bff 已在上限 3 副本持续 15 分钟"
+              runbook: docs/runbooks/alerts.md#hpamaxedout
+      - eval_time: 13m
+        alertname: HpaMetricsUnavailable
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: gateway, horizontalpodautoscaler: apisix, condition: ScalingActive, status: "false" }
+            exp_annotations:
+              summary: "HPA gateway/apisix 拿不到指标，已停止自动扩缩容"
+              runbook: docs/runbooks/alerts.md#hpametricsunavailable
+

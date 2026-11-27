@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # =============================================================================
 # 在 kind 中部署整套系统：kind（1 控制面 + 3 worker，etcd 中的 Secret 静态加密）+ Gateway API CRD + Istio(istioctl)
-#   + Prometheus(Helm) + Strimzi(Helm) + cert-manager（入口 HTTPS 证书 / Operator webhook）
-#   + CloudNativePG / RabbitMQ Cluster Operator（官方发布清单）+ 应用/策略/APISIX/Kafka/Redis(Kustomize)
+#   + metrics-server（HPA）+ Prometheus(Helm) + Strimzi(Helm) + cert-manager（入口 HTTPS 证书 / Operator webhook）
+#   + CloudNativePG / RabbitMQ Cluster Operator（官方发布清单）+ 应用/策略/APISIX/Kafka/Redis/HPA(Kustomize)
 #   用法：scripts/k8s-up.sh            （需要 docker、kind、kubectl、istioctl、helm、kustomize 在 PATH 中）
 #   清理：kind delete cluster --name simple
 # 镜像来自本地 compose 构建（docker compose -f deploy/compose/compose.yaml build），再 kind load 进节点。
@@ -11,7 +11,7 @@
 #       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0 / Alertmanager v0.35.1 / kube-state-metrics v2.20.0）/ APISIX 3.21.0 /
 #       Strimzi 1.3.1（Kafka 4.3.2，KRaft）/ CloudNativePG 1.30.2 / RabbitMQ Cluster Operator 2.23.3
 #       / cert-manager 1.21.3（Operator 2.20+ 依赖，用来签发 webhook 证书）/ Redis 8.12.0
-#       / Gateway API v1.7.0（standard 通道；入口与网格路由都用它，实现方 Istio）
+#       / Gateway API v1.7.0（standard 通道；入口与网格路由都用它，实现方 Istio）/ metrics-server v0.9.1
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -82,6 +82,16 @@ echo "==> 4/9 安装 Gateway API CRD（v1.7.0，standard 通道）"
 
 echo "==> 5/9 安装 Istio（istioctl）"
 istioctl install --context "kind-$CLUSTER" -f "$ROOT/deploy/k8s/istio/istio-operator.yaml" -y
+
+echo "==> 5b/9 安装 metrics-server v0.9.1（HPA 的 CPU 指标来源，Metrics API）"
+#   官方发布清单：https://github.com/kubernetes-sigs/metrics-server/releases/tag/v0.9.1
+#   kind 的 kubelet 用自签证书提供 10250 端口，metrics-server 默认校验会失败，官方 README 给的本地集群做法是加
+#   --kubelet-insecure-tls（只影响 metrics-server → kubelet 这一跳）：https://github.com/kubernetes-sigs/metrics-server#configuration
+"${K[@]}" apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml >/dev/null
+"${K[@]}" -n kube-system get deploy metrics-server -o jsonpath='{.spec.template.spec.containers[0].args}' | grep -q kubelet-insecure-tls \
+  || "${K[@]}" -n kube-system patch deploy metrics-server --type=json \
+       -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]' >/dev/null
+"${K[@]}" -n kube-system rollout status deploy/metrics-server --timeout=180s
 
 echo "==> 6/9 安装 Prometheus + Alertmanager + kube-state-metrics（Helm）"
 # 先建 monitoring 命名空间中的告警规则 ConfigMap 与 alert-sink：chart 的 Prometheus Pod 挂载该 ConfigMap，缺失会卡在 ContainerCreating

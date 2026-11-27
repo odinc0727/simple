@@ -216,6 +216,15 @@ Deployment 被缩容到 0（服务已停止）。确认是否计划内；恢复�
 某个 Job 达到 backoffLimit 仍失败（迁移 Job `migrate`、备份、k6 等）。`kubectl -n <ns> logs job/<name> --all-containers`；
 修复后删除失败的 Job（告警随之恢复），迁移 Job 删除后重新 apply。
 
+### HpaMaxedOut
+HPA 的当前副本数等于 `maxReplicas` 已持续 15 分钟：CPU 仍高于目标（80% request），自动扩容已经到顶。
+`kubectl -n <ns> describe hpa <name>` 看当前利用率与事件；先确认是不是异常流量（APISIX 限流指标、GatewayIngress5xxRate），
+再决定提高 `maxReplicas`（deploy/k8s/base/infra/hpa.yaml、deploy/k8s/gateway/hpa.yaml、入口网关在 ingress.yaml 的 parametersRef）或加节点。
+
+### HpaMetricsUnavailable
+HPA 的 `ScalingActive` 条件为 False（典型原因：metrics-server 不可用、容器没有 CPU request、Pod 刚启动还没有指标）。
+`kubectl top pods -n simple` 能否返回、`kubectl -n kube-system logs deploy/metrics-server`；HPA 在恢复前保持当前副本数不变。
+
 ### KubePodCrashLooping
 10 分钟内重启 ≥ 3 次。`kubectl logs <pod> -c <container> --previous` 看崩溃前日志。
 
