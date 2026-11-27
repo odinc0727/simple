@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 在 kind 中部署整套系统：kind（1 控制面 + 3 worker）+ Gateway API CRD + Istio(istioctl) + Prometheus(Helm) + Strimzi(Helm)
+# 在 kind 中部署整套系统：kind（1 控制面 + 3 worker，etcd 中的 Secret 静态加密）+ Gateway API CRD + Istio(istioctl)
+#   + Prometheus(Helm) + Strimzi(Helm) + cert-manager（入口 HTTPS 证书 / Operator webhook）
 #   + CloudNativePG / RabbitMQ Cluster Operator（官方发布清单）+ 应用/策略/APISIX/Kafka/Redis(Kustomize)
 #   用法：scripts/k8s-up.sh            （需要 docker、kind、kubectl、istioctl、helm、kustomize 在 PATH 中）
 #   清理：kind delete cluster --name simple
@@ -30,8 +31,32 @@ images=(
 echo "==> 1/9 构建迁移镜像"
 docker build -q -f "$ROOT/db/migrate.Dockerfile" -t simple/migrate:dev "$ROOT" >/dev/null
 
-echo "==> 2/9 创建 kind 集群"
-kind get clusters | grep -qx "$CLUSTER" || kind create cluster --config "$ROOT/deploy/k8s/kind/cluster.yaml" --wait 120s
+echo "==> 2/9 创建 kind 集群（kube-apiserver 开启 Secret 静态加密）"
+# 加密配置只在本机生成一次（密钥不入库，.gitignore 已排除 deploy/k8s/kind/.encryption/），集群重建时复用同一把密钥。
+#   EncryptionConfiguration：https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/#understanding-the-encryption-at-rest-configuration
+#   secretbox 需要 32 字节随机密钥（base64）：https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/#generate-the-encryption-key
+ENC_DIR="$ROOT/deploy/k8s/kind/.encryption"
+if [[ ! -f "$ENC_DIR/config.yaml" ]]; then
+  mkdir -p "$ENC_DIR"
+  (umask 077; cat > "$ENC_DIR/config.yaml" <<EOF
+apiVersion: apiserver.config.k8s.io/v1
+kind: EncryptionConfiguration
+resources:
+  - resources: [secrets]
+    providers:
+      # 第一个 provider 用于写入；identity 放在最后，只用于读取开启加密之前写入的明文数据
+      - secretbox:
+          keys:
+            - name: key1
+              secret: $(head -c 32 /dev/urandom | base64)
+      - identity: {}
+EOF
+  )
+fi
+if ! kind get clusters | grep -qx "$CLUSTER"; then
+  # cluster.yaml 里的 __ENCRYPTION_DIR__ 换成本机绝对路径（kind 的 extraMounts.hostPath 需要确定的宿主机路径）
+  sed "s#__ENCRYPTION_DIR__#$ENC_DIR#" "$ROOT/deploy/k8s/kind/cluster.yaml" | kind create cluster --config - --wait 120s
+fi
 
 echo "==> 3/9 导入镜像（kind load docker-image）"
 for img in "${images[@]}"; do
@@ -110,6 +135,8 @@ kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlay
 "${K[@]}" -n simple wait --for=condition=complete job/migrate --timeout=600s
 "${K[@]}" -n simple rollout status deploy --timeout=300s
 "${K[@]}" -n gateway rollout status deploy/apisix --timeout=180s
+# 入口证书：cert-manager 先签本地 CA，再签入口证书（deploy/k8s/gateway/tls.yaml）
+"${K[@]}" -n gateway wait certificate/simple-local-ca certificate/simple-ingress-tls --for=condition=Ready --timeout=180s
 # 入口网关：Gateway Programmed 表示 Istio 已生成并配置好 Deployment/Service simple-ingress-istio
 "${K[@]}" -n gateway wait gateway.gateway.networking.k8s.io/simple-ingress --for=condition=Programmed --timeout=180s
 "${K[@]}" -n gateway rollout status deploy/simple-ingress-istio --timeout=180s
@@ -122,4 +149,5 @@ kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlay
 "${K[@]}" -n monitoring rollout status deploy/alert-sink --timeout=180s
 echo
 echo "完成：前端 http://localhost:18080/   GraphQL http://localhost:18080/graphql   Prometheus http://localhost:19090/"
+echo "      HTTPS https://localhost:18443/ （信任本地 CA：kubectl -n gateway get secret simple-local-ca -o jsonpath='{.data.ca\\.crt}' | base64 -d > /tmp/simple-ca.crt）"
 echo "      Grafana http://localhost:13000/ （匿名只读；admin 密码：deploy/compose/.env 中的 GRAFANA_ADMIN_PASSWORD）"

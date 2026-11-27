@@ -1,0 +1,62 @@
+# =============================================================================
+# 入口网关的 HTTPS 证书：cert-manager（v1.21.3，scripts/k8s-up.sh 第 8 步安装）在命名空间 gateway 里自建一个本地 CA，
+#   再用它签发入口网关的服务端证书。浏览器 / curl 信任这个 CA 即可，不需要往系统里装任何东西：
+#     kubectl -n gateway get secret simple-local-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/simple-ca.crt
+#     curl --cacert /tmp/simple-ca.crt https://localhost:18443/graphql -H 'content-type: application/json' -d '{"query":"{__typename}"}'
+# 链路：SelfSigned Issuer → Certificate simple-local-ca（isCA）→ CA Issuer simple-local-ca → Certificate simple-ingress-tls
+#   （官方“自举一个 CA Issuer”的做法：https://cert-manager.io/docs/configuration/selfsigned/#bootstrapping-ca-issuers ）
+#   Gateway 的 HTTPS 监听器引用 Secret simple-ingress-tls（ingress.yaml）；Istio 入口网关通过 SDS 读取，
+#   cert-manager 续期后自动热更新，不需要重启网关。
+#   Gateway API TLS：https://gateway-api.sigs.k8s.io/guides/tls/
+#   cert-manager Certificate：https://cert-manager.io/docs/usage/certificate/
+#   Istio 的 Gateway API TLS（credentialName / certificateRefs 必须与 Gateway 同命名空间）：
+#     https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/
+# 选择本地自签 CA 而不是 ACME：kind 只监听 127.0.0.1，公网 CA 无法完成域名验证。生产把 simple-local-ca 换成
+#   ACME（Let's Encrypt）或企业 CA 的 Issuer 即可，Gateway 与 HTTPRoute 不用改。
+# =============================================================================
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+  namespace: gateway
+spec:
+  selfSigned: {}
+---
+# 根 CA：10 年，ECDSA P-256
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: simple-local-ca
+  namespace: gateway
+spec:
+  isCA: true
+  commonName: simple local CA
+  secretName: simple-local-ca
+  duration: 87600h
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { name: selfsigned, kind: Issuer, group: cert-manager.io }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: simple-local-ca
+  namespace: gateway
+spec:
+  ca: { secretName: simple-local-ca }
+---
+# 入口网关的服务端证书：90 天，到期前 30 天自动续期（cert-manager 默认在 2/3 寿命处续期，这里显式写出）
+#   SAN 覆盖本机访问用到的名字：localhost、127.0.0.1，以及 *.localtest.me（公共 DNS 解析到 127.0.0.1，便于用不同主机名测试）
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: simple-ingress-tls
+  namespace: gateway
+spec:
+  secretName: simple-ingress-tls
+  duration: 2160h
+  renewBefore: 720h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  dnsNames: [localhost, "*.localtest.me"]
+  ipAddresses: [127.0.0.1]
+  usages: [server auth, digital signature]
+  issuerRef: { name: simple-local-ca, kind: Issuer, group: cert-manager.io }

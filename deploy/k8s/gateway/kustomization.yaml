@@ -1,5 +1,6 @@
 # 入口（仅 K8S；compose 栈里没有 APISIX，也没有这层入口）：
-#   ingress.yaml     Gateway API 入口（Gateway + HTTPRoute，实现方 Istio，GatewayClass istio）+ APISIX 的 PeerAuthentication
+#   ingress.yaml     Gateway API 入口（Gateway：HTTP 80 + HTTPS 443 双监听；HTTPRoute；实现方 Istio，GatewayClass istio）+ APISIX 的 PeerAuthentication
+#   tls.yaml         cert-manager 本地 CA 与入口证书（需要 cert-manager，scripts/k8s-up.sh 第 8 步）
 #   apisix.k8s.yaml  APISIX 网关（standalone 模式，无 etcd）的 Namespace / Deployment（2 副本）/ Service / PDB
 #   config.yaml（静态配置）与 apisix.yaml（路由与插件声明，单一来源）生成 ConfigMap apisix-conf。
 #   需要先安装 Gateway API CRD（scripts/k8s-up.sh 第 4 步）。
@@ -12,6 +13,7 @@ kind: Kustomization
 resources:
   - apisix.k8s.yaml
   - ingress.yaml
+  - tls.yaml
 configMapGenerator:
   - name: apisix-conf
     namespace: gateway

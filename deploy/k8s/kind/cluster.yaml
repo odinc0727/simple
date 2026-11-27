@@ -1,11 +1,22 @@
 # =============================================================================
-# kind 本地集群（单节点）。https://kind.sigs.k8s.io/docs/user/configuration/
-#   kind create cluster --name simple --config deploy/k8s/kind/cluster.yaml
+# kind 本地集群：1 控制面 + 3 worker。https://kind.sigs.k8s.io/docs/user/configuration/
+#   不要直接 kind create：本文件里的 __ENCRYPTION_DIR__ 占位符由 scripts/k8s-up.sh 替换成绝对路径后再创建
+#   （kind 的 extraMounts.hostPath 需要宿主机上的确定路径；加密密钥不入库，由 k8s-up.sh 首次运行时生成）。
 # 端口映射（仅绑定 127.0.0.1）：
-#   18080 → NodePort 30080 → APISIX 网关（入口：/ 前端，/graphql BFF）
+#   18080 → NodePort 30080 → Gateway API 入口网关（HTTP 监听器）→ APISIX（/ 前端，/graphql BFF）
+#   18443 → NodePort 30443 → 同一入口网关的 HTTPS 监听器（cert-manager 签发的本地自签 CA 证书，deploy/k8s/gateway/tls.yaml）
 #   19090 → NodePort 30090 → Prometheus
 #   13000 → NodePort 30300 → Grafana（匿名只读；admin 密码见 deploy/compose/.env 的 GRAFANA_ADMIN_PASSWORD）
+# etcd 静态加密（encryption at rest）：kube-apiserver 带 --encryption-provider-config，Secret 写入 etcd 前用 secretbox
+#   （XSalsa20-Poly1305）加密。配置文件由 k8s-up.sh 生成到 deploy/k8s/kind/.encryption/config.yaml（已 gitignore），
+#   经 extraMounts 挂进控制面节点，再经 kubeadm extraVolumes 挂进 kube-apiserver 静态 Pod。
+#   https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/
+#   provider 选择（aescbc 有 padding oracle 风险、aesgcm 需每 20 万次写入轮换密钥，本地静态密钥里推荐 secretbox；
+#     生产应使用 KMS v2）：https://kubernetes.io/docs/tasks/administer-cluster/encrypt-data/#providers
+#   kubeadm v1beta4 的 extraArgs / extraVolumes：https://kubernetes.io/docs/reference/config-api/kubeadm-config.v1beta4/
+#   kind 的 kubeadmConfigPatchesJSON6902：https://kind.sigs.k8s.io/docs/user/configuration/#kubeadm-config-patches
 # 节点镜像 kindest/node:v1.37.0 来自 kind v0.33.0 发布说明：https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0
+# 端口映射与 kubeadm 参数只在创建集群时生效：改了本文件要 kind delete cluster --name simple 后重新执行 scripts/k8s-up.sh。
 # =============================================================================
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -17,8 +28,11 @@ networking:
 nodes:
   - role: control-plane
     image: kindest/node:v1.37.0
+    extraMounts:
+      - { hostPath: __ENCRYPTION_DIR__, containerPath: /etc/kubernetes/encryption, readOnly: true }
     extraPortMappings:
       - { containerPort: 30080, hostPort: 18080, listenAddress: "127.0.0.1", protocol: TCP }
+      - { containerPort: 30443, hostPort: 18443, listenAddress: "127.0.0.1", protocol: TCP }
       - { containerPort: 30090, hostPort: 19090, listenAddress: "127.0.0.1", protocol: TCP }
       - { containerPort: 30300, hostPort: 13000, listenAddress: "127.0.0.1", protocol: TCP }
   # 3 个 worker：PostgreSQL（CNPG）/ RabbitMQ / Kafka 各 3 个实例按 requiredDuringScheduling 反亲和分布到不同 worker，
@@ -32,3 +46,20 @@ nodes:
     image: kindest/node:v1.37.0
   - role: worker
     image: kindest/node:v1.37.0
+# kind 生成的 kubeadm 配置是 v1beta4（extraArgs 是 name/value 列表），用 JSON6902 的 add 追加，不覆盖 kind 自带的参数
+kubeadmConfigPatchesJSON6902:
+  - group: kubeadm.k8s.io
+    version: v1beta4
+    kind: ClusterConfiguration
+    patch: |
+      - op: add
+        path: /apiServer/extraArgs/-
+        value: { name: encryption-provider-config, value: /etc/kubernetes/encryption/config.yaml }
+      - op: add
+        path: /apiServer/extraVolumes
+        value:
+          - name: encryption
+            hostPath: /etc/kubernetes/encryption
+            mountPath: /etc/kubernetes/encryption
+            readOnly: true
+            pathType: Directory

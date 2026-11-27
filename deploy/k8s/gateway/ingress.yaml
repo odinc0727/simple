@@ -1,6 +1,7 @@
 # =============================================================================
 # 南北向入口：Kubernetes Gateway API（standard 通道 v1.7.0），实现方为 Istio 1.32（GatewayClass istio）
-#   链路：127.0.0.1:18080（kind extraPortMappings）→ NodePort 30080 → Istio 入口网关（本文件的 Gateway，
+#   链路：127.0.0.1:18080（HTTP）/ 127.0.0.1:18443（HTTPS）（kind extraPortMappings）→ NodePort 30080 / 30443
+#         → Istio 入口网关（本文件的 Gateway，
 #         Istio 自动部署的 Deployment/Service simple-ingress-istio，2 副本 + PDB）→ HTTPRoute → APISIX（standalone，
 #         限流 / 熔断 / key-auth / prometheus / opentelemetry 全部留在 apisix.yaml）→ 网格内 bff / web
 #   不使用 ingress-nginx，也不使用 Ingress 资源（ingress-nginx 社区已停止维护）。
@@ -42,8 +43,8 @@ data:
                 requests: { cpu: 100m, memory: 128Mi }
                 limits: { memory: 512Mi }
   # Istio 生成的 Service 默认是 LoadBalancer，kind 没有 LB 实现，这里改成 NodePort 并固定 nodePort：
-  #   kind 的 extraPortMappings 把 127.0.0.1:18080 映射到节点的 30080（deploy/k8s/kind/cluster.yaml，保持不变）。
-  #   ports 的合并键是 port：只给 80 端口补 nodePort，15021（健康检查端口）保持 Istio 生成的样子。
+  #   kind 的 extraPortMappings 把 127.0.0.1:18080 / 18443 映射到节点的 30080 / 30443（deploy/k8s/kind/cluster.yaml）。
+  #   ports 的合并键是 port：只给 80 / 443 端口补 nodePort，15021（健康检查端口）保持 Istio 生成的样子。
   #   不用注解 networking.istio.io/service-type：Istio 1.32 会在 Gateway 状态里报它已废弃（DeprecateFieldUsage）。
   service: |
     spec:
@@ -51,6 +52,8 @@ data:
       ports:
         - port: 80
           nodePort: 30080
+        - port: 443
+          nodePort: 30443
   # 自愿中断（节点排空、滚动升级）时至少保留 1 个入口网关副本；selector 由 Istio 模板按 gateway-name 标签生成
   podDisruptionBudget: |
     spec:
@@ -66,15 +69,30 @@ spec:
   infrastructure:
     parametersRef: { group: "", kind: ConfigMap, name: simple-ingress-options }
   listeners:
-    # 明文 HTTP（本地 kind 只绑定 127.0.0.1）。生产在这里加 HTTPS 监听器 + tls.certificateRefs（cert-manager 签发）：
-    #   https://gateway-api.sigs.k8s.io/guides/tls/
+    # 双监听：HTTP 保留给本机脚本与压测（k6 / smoke 打 http://localhost:18080，避免 TLS 握手成本混进延迟数据），
+    #   HTTPS 给浏览器与需要加密的调用方。两个监听器都挂同一条 HTTPRoute（parentRefs 不写 sectionName）。
+    #   生产应把 HTTP 监听器改成只做 301 跳转（HTTPRoute 的 RequestRedirect 过滤器，见下方注释）。
     - name: http
       port: 80
       protocol: HTTP
       allowedRoutes:
         namespaces: { from: Same }
+    # HTTPS：在入口网关终结 TLS（mode Terminate），证书来自 cert-manager（tls.yaml），Secret 与 Gateway 同命名空间。
+    #   https://gateway-api.sigs.k8s.io/guides/tls/#downstream-tls
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs: [{ kind: Secret, group: "", name: simple-ingress-tls }]
+      allowedRoutes:
+        namespaces: { from: Same }
 ---
 # 所有路径交给 APISIX：路由级的限流 / 熔断 / 鉴权仍由 APISIX（apisix.yaml）决定，入口网关只负责接入与负载均衡。
+#   parentRefs 不写 sectionName → 同时挂在 http 与 https 两个监听器上。
+#   只要 HTTPS（HTTP 全部跳转）时：本路由加 sectionName: https，另建一条挂在 http 监听器上的路由：
+#     rules: [{ filters: [{ type: RequestRedirect, requestRedirect: { scheme: https, port: 18443, statusCode: 301 } }] }]
+#   https://gateway-api.sigs.k8s.io/guides/http-redirect-rewrite/
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:

@@ -39,6 +39,8 @@ dist/
 
 # ---- 本地生成的密钥（scripts/gen-secrets.py），绝不提交 ----
 /deploy/compose/rabbitmq/users.local.json
+# kind 的 etcd 静态加密密钥（scripts/k8s-up.sh 生成）
+/deploy/k8s/kind/.encryption/
 
 # ---- 数据库备份（scripts/pg-backup.sh 输出，含业务数据，不入库）----
 /backups/
