@@ -109,7 +109,7 @@
 | 维度 | 方案 |
 |---|---|
 | 指标 | Go：`prometheus/client_golang` `/metrics`；C++：bRPC 内置 `/brpc_metrics`（Prometheus 格式）；Python：`prometheus-client`；RabbitMQ：内置 prometheus 插件 `:15692`；PG：`postgres_exporter`。Prometheus 抓取，Grafana 看板 |
-| 链路追踪 | OpenTelemetry SDK（Go/Python/Node），OTLP → OpenTelemetry Collector → Tempo；`traceparent` 随 outbox 行落库、写入 AMQP 消息头，跨 MQ 串联；C payment-adapter 透传 traceparent 并写入日志；C++ bRPC 服务暂无 OTel SDK（只作为调用方 client span 的叶子） |
+| 链路追踪 | OpenTelemetry SDK（Go/Python/Node），OTLP → OpenTelemetry Collector → Tempo；`traceparent` 随 outbox 行落库、写入 AMQP 消息头，跨 MQ 串联；C payment-adapter 透传 traceparent 并写入日志；C++ bRPC 服务用 opentelemetry-cpp（`libs/cpp/simple_otel`，OTLP/HTTP）产生 SERVER / CLIENT span |
 | 日志 | 结构化 JSON 输出 stdout（Go slog / Python / Node / C 均为 JSON），带 `trace_id`、`span_id`；Docker json-file（带 compose 服务名标签）→ OTel Collector `file_log` 接收器解析 → Loki 原生 OTLP；Grafana Tempo↔Loki 双向跳转。（Promtail 已停止维护，故未采用） |
 | 健康检查 | 每个服务 `/healthz`（存活）与 `/readyz`（就绪：依赖 DB/MQ 可用）；gRPC Health Checking Protocol；compose `healthcheck` / K8S probes |
 | 优雅停机 | 捕获 SIGTERM → 停止接新请求 → 等待在途请求/消费完成 → 关闭连接池 |
@@ -120,16 +120,19 @@
 ## 7. 部署
 
 - **开发（第 1–4 阶段）**：`deploy/compose/compose.yaml`，`docker compose up -d` 一键起全部；可选 profile `obs`（Prometheus/Grafana/Tempo/Loki/Collector）、`load`（k6）。
-- **集群（第 5–6 阶段）**：kind（节点是容器，kube-proxy nftables 模式）→ 安装 Gateway API CRD（standard v1.7.0）→ istioctl 安装 Istio（minimal + 原生 nftables；Istio 同时是 Gateway API 的实现）、Helm 安装 Prometheus（prometheus-community/prometheus）；自研服务、PostgreSQL/RabbitMQ 单实例、Istio 策略 + Gateway API 路由与 APISIX（standalone，无 etcd；仅 K8S 有网关，compose 没有）用 Kustomize（`deploy/k8s/base` + `mesh` + `gateway` → `overlays/kind`），一键脚本 `scripts/k8s-up.sh`。
+- **集群（第 5–6 阶段）**：kind（节点是容器，kube-proxy nftables 模式）→ 安装 Gateway API CRD（standard v1.7.0）→ istioctl 安装 Istio（minimal + 原生 nftables；Istio 同时是 Gateway API 的实现）、Helm 安装 Prometheus（prometheus-community/prometheus）；自研服务、数据层集群（CloudNativePG 3 实例、RabbitMQ Cluster Operator 3 节点、Redis Cluster 3 主 3 从、Strimzi Kafka 3 节点）、Istio 策略 + Gateway API 路由与 APISIX（standalone，无 etcd；仅 K8S 有网关，compose 没有）用 Kustomize（`deploy/k8s/base` + `mesh` + `gateway` → `overlays/kind`），一键脚本 `scripts/k8s-up.sh`。
 
 ## 8. 目录结构
 
 ```
 simple/
-├── docs/            PLAN.md、VERSIONS.md、架构与运维文档
+├── docs/            PLAN.md、VERSIONS.md、架构与运维文档、runbooks/
 ├── proto/           所有 .proto 契约（gRPC / bRPC 共用）
-├── db/migrations/   按序号执行的 SQL 迁移（含全部数据库特性）
-├── docker/          公共基础镜像（brpc-base、postgres）
+├── gen/go/          由 proto 生成的 Go 代码（scripts/gen-proto.sh）
+├── internal/platform/ Go 服务共用：日志、DB、AMQP、Kafka、Redis、追踪、运维 HTTP、优雅停机
+├── libs/cpp/        C++ bRPC 服务共用的 OpenTelemetry 封装（cmake/ 下是共用的 CMake 片段）
+├── db/migrations/   按序号执行的 SQL 迁移（含全部数据库特性）；db/seed/ 数据集校验与补货 SQL；db/tests/ 特性自检
+├── docker/          公共基础镜像（brpc-base、brpc-otel-base、postgres、patroni）
 ├── services/
 │   ├── order/            Go
 │   ├── inventory/        Go
@@ -144,8 +147,9 @@ simple/
 ├── deploy/
 │   ├── compose/     docker compose 及 Prometheus/Grafana/OTel Collector/Tempo/Loki 配置
 │   └── k8s/         kind、Istio、Prometheus Helm values、Kustomize（base/mesh/gateway/overlays）
-├── loadtest/        k6 脚本
-└── scripts/         线程转储、冒烟测试等脚本
+├── loadtest/        k6 脚本（lib/hot.js 按真实数据集热度抽样）
+├── tools/           数据集生成器（seed/）、告警 webhook 接收端（alert-sink/）
+└── scripts/         部署、冒烟、演练、备份、对账、线程转储等脚本；ci/ 下是 CI 共用的检查
 ```
 
 ## 9. 里程碑
@@ -165,10 +169,14 @@ simple/
 analytics 消费者，取舍与演练见 [docs/kafka.md](kafka.md)；运维手册见 [docs/runbooks/](runbooks/README.md)。
 
 ## 10. 后续可完善
-- K8S 部署 Kafka（Strimzi）与 analytics；Kafka broker 指标；Debezium CDC（整库变更）；Schema Registry
-- outbox/inbox 对账 API 与自动重放工具
+已完成（原列表中的项）：K8S 部署 Kafka（Strimzi）与 analytics、Kafka broker 指标；中间件改用 Operator（CloudNativePG、
+RabbitMQ Cluster Operator）；outbox/inbox 保留策略（db/migrations/0026_retention.sql）。
+
+仍未做：
+- Debezium CDC（整库变更）；Schema Registry
+- outbox/inbox 对账 API 与自动重放工具（目前是 scripts/reconcile.sh + scripts/dlq.sh）
 - 多租户（`tenant_id` + RLS）
 - APISIX JWT 鉴权、金丝雀发布；Istio 流量镜像
-- HPA / KEDA 按队列长度扩缩容；中间件改用 Operator（CloudNativePG、RabbitMQ Cluster Operator）
+- KEDA 按队列长度 / Kafka 消费延迟扩缩容消费者
 - 契约测试（buf breaking）、kind 上跑 CI
 - 各语言统一轻量 SDK（超时、重试、inbox、metrics、trace）
