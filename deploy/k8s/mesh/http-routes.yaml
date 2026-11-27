@@ -25,8 +25,13 @@
 #   retry 一旦出现，retryOn 固定为 connect-failure,refused-stream,unavailable,cancelled（再加 retry.codes 中的 HTTP 状态码）
 #     —— Gateway API 语义是"只重试后端没有处理的请求"：连接失败、拒绝流，以及 gRPC UNAVAILABLE / CANCELLED。
 #   与原 VirtualService 的差异（无法用 Gateway API 表达，已评估可接受）：
-#     - pricing / recommendation 原来还有 retryOn reset（上游连接被重置时重试），现在没有；两者都是只读调用，
-#       应用侧还有 gRPC 客户端重试与降级（order 降级为原价、bff 相似推荐返回空列表）
+#     - pricing / recommendation 原来还有 retryOn reset。Envoy 把"单次尝试超时（perTryTimeout）"当作 reset 处理，
+#       所以原配置的效果是"150ms（100ms）没回就换一个实例再试一次，总共不超过 300ms（200ms）"。Gateway API 的 retryOn
+#       里没有 reset，单次尝试超时后不会再重试：如果照搬 backendRequest 150ms，总预算会被砍成 150ms
+#       （kind 上实测：慢 pricing 时 order sidecar 访问日志 UT、duration≈150ms、upstream_rq_retry 不增长）。
+#       因此这两条路由的 backendRequest 设为与 request 相同，保住原来的总超时预算，放弃"超时换实例重试"；
+#       两者都是只读调用，order 对 Quote 有应用内重试并降级为原价，bff 对相似推荐降级为空列表。
+#       risk / inventory / order / bff 原来就没有 reset，单次尝试超时即结束，行为与原来一致。
 #     - 所有服务都多了 cancelled；bff 多了 unavailable / cancelled，但这两项只看 gRPC 响应的 grpc-status，
 #       bff 是 HTTP（GraphQL）服务，不会触发
 #   重试原则不变：不按 5xx 状态码重试（不配 codes），超时后不重试非幂等写；PlaceOrder 带幂等键、Reserve 以 order_id 幂等。
@@ -48,7 +53,7 @@ spec:
   rules:
     - name: default
       backendRefs: [{ name: pricing, port: 8001 }]
-      timeouts: { request: 300ms, backendRequest: 150ms }
+      timeouts: { request: 300ms, backendRequest: 300ms }   # 原 VS perTryTimeout 150ms，见文件头说明
       retry: { attempts: 2 }
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -70,7 +75,7 @@ spec:
   rules:
     - name: default
       backendRefs: [{ name: recommendation, port: 8004 }]
-      timeouts: { request: 200ms, backendRequest: 100ms }
+      timeouts: { request: 200ms, backendRequest: 200ms }   # 原 VS perTryTimeout 100ms，见文件头说明
       retry: { attempts: 2 }
 ---
 # inventory：Reserve 以 order_id 幂等，但仍只在"请求未被后端处理"时重试。

@@ -1,12 +1,12 @@
 # =============================================================================
-# 演示：VirtualService 超时（timeout / perTryTimeout）+ 应用内降级
+# 演示：网格路由超时（Gateway API HTTPRoute timeouts.request / backendRequest）+ 应用内降级
 # -----------------------------------------------------------------------------
 # 部署一个“慢 pricing 实例”：nginx 把请求代理到一个不可路由地址（TEST-NET-1 192.0.2.1，RFC 5737），
 # 连接要 5s 才超时 —— 相当于上游卡死。演示时把真 pricing 缩到 0，让它成为唯一端点。
-# 预期：order sidecar 的路由超时（VS pricing timeout: 300ms）到期，访问日志 response_flags=UT，
-#       Envoy 返回 504，order 应用内降级为原价（pricing_degraded=true），下单整体 ~0.3s 完成。
-# 为什么不用 VS fault.delay：Envoy 的 fault 过滤器在 router 之前执行，注入的延迟不计入路由超时，
-#   无法用来验证 timeout（实测：delay 1s 时请求耗时 1s 且成功）。
+# 预期：order sidecar 的路由超时（deploy/k8s/mesh/http-routes.yaml 中 HTTPRoute pricing 的 timeouts.request: 300ms）到期，
+#       访问日志 response_flags=UT，Envoy 返回 504，order 应用内降级为原价（pricing_degraded=true），下单整体 ~0.3s 完成。
+# 为什么不用故障注入延迟（Istio VirtualService fault.delay；Gateway API 没有故障注入字段）：Envoy 的 fault 过滤器在
+#   router 之前执行，注入的延迟不计入路由超时，无法用来验证 timeout（实测：delay 1s 时请求耗时 1s 且成功）。
 # 注意：order 自身也有 PRICING_TIMEOUT=300ms 的 gRPC deadline，演示时临时调到 2s 以区分是谁超时。
 # 用法：见 deploy/k8s/README.md「演示 3」。
 # 文档：

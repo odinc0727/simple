@@ -100,8 +100,8 @@
 |---|---|---|---|
 | 限流 | **主**：`limit-req` / `limit-count` 按 IP/路由/消费者 | 可选 local rate limit | 业务配额（每用户每分钟下单数，存储过程校验） |
 | 熔断 | `api-breaker` 入口保护 | **主**：DestinationRule `outlierDetection` + `connectionPool` | 重试判定：非幂等写不重试 |
-| 超时 | 路由 `timeout` | VirtualService `timeout` | gRPC deadline / `context.WithTimeout` / bRPC `timeout_ms` |
-| 重试 | 不重试写请求 | VirtualService `retries`（仅幂等） | outbox relay 指数退避 |
+| 超时 | 路由 `timeout` | Gateway API HTTPRoute `timeouts`（GAMMA） | gRPC deadline / `context.WithTimeout` / bRPC `timeout_ms` |
+| 重试 | 不重试写请求 | HTTPRoute `retry`（只重试未被处理的请求） | outbox relay 指数退避 |
 | 降级 | `fault-injection` 演练 | 摘除异常实例 | **主**：促销失败→按原价；推荐失败→空列表；库存超时→“繁忙请重试” |
 
 ## 6. 可观测性与可用性
