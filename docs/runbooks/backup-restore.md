@@ -7,7 +7,7 @@
 
 | | compose | K8S（kind） |
 | --- | --- | --- |
-| 备份 | `scripts/pg-backup.sh backup` → `backups/`（已 gitignore） | CronJob `postgres-backup`，每日 03:17 UTC → PVC `postgres-backups`，保留 7 份 |
+| 备份 | `scripts/pg-backup.sh backup` → `backups/`（已 gitignore） | CronJob `postgres-backup`，每日 03:17 UTC → PVC `postgres-backups`（8Gi），保留 7 份且不超过 `BUDGET_MB`（见下文“容量与保留”） |
 | 手动补备 | 同上 | `kubectl -n simple create job --from=cronjob/postgres-backup backup-now` |
 | 恢复演练 | `scripts/pg-backup.sh restore-check` | `kubectl apply -f deploy/k8s/ops/postgres-restore-check.yaml` |
 | 告警 | — | `PostgresBackupTooOld`（>26h 无成功）、`KubeJobFailed` |
@@ -38,6 +38,37 @@ live now : 2535|2541|5|15
 ```
 
 列含义：`order_svc.orders` 行数 | `order_svc.outbox` 行数 | `catalog.products` 行数 | 已执行迁移数。
+
+## 容量与保留（K8S）
+
+实测（2026-11-27 05:33–05:35 UTC，kind，medium 数据集：60 万订单 / 20.5 万客户 / 2 万商品，加压测写入）：
+
+```console
+$ kubectl -n simple create job --from=cronjob/postgres-backup backup-now
+$ kubectl -n simple logs job/backup-now -c pg-dump
+removed 'simple-20261127T052322Z.dump.partial'          ← 上一次失败留下的半成品，被自动清理
+backup ok: /backups/simple-20261127T053339Z.dump 628M in 13s
+kept 1 backups, 627 MiB of 7600 MiB budget
+# 第二次：backup ok: …053409Z.dump 627M in 12s / kept 2 backups, 1253 MiB of 7600 MiB budget
+```
+
+- **PVC 大小**：(KEEP 7 份 + 1 份正在写的 `.partial`) × 628 MiB × 1.3 余量 ≈ 6.5 GiB → 申请 **8Gi**，`BUDGET_MB=7600`（留约 7% 给文件系统）。
+  旧值 2Gi 只够放 3 份 medium 备份。
+- **空间预算**：dump 之前先按“现有备份 + 上一份 × 1.2”估算，超过 `BUDGET_MB` 就从最旧的开始删（至少留 1 份）；dump 成功后再按 `KEEP` 删。
+  数据量增长到 7 份放不下时，会自动少留几份，而不是写满卷让备份失败；超预算时日志打印 `WARNING`。
+  实测（同一天，把 `BUDGET_MB` 临时改成 1500 跑一次）：`removed 'simple-20261127T053339Z.dump'` → `backup ok … 627M in 13s` →
+  `kept 2 backups, 1253 MiB of 1500 MiB budget`。
+- **为什么脚本自己算**：kind 的 local-path 卷就是节点上的一个目录，不限制 PVC 申请量
+  （[local-path-provisioner：Cons](https://github.com/rancher/local-path-provisioner#cons)），超了也不会报错；
+  真实集群的块存储写满时 `pg_dump` 会失败，`KubeJobFailed` / `PostgresBackupTooOld` 告警。
+- 数据量变化后重新估算：看 `kubectl -n simple logs job/<最近一次> -c pg-dump` 里的单份大小，按上面的公式调整 PVC 和 `BUDGET_MB`。
+- **未查明**：PVC 刚创建后的第一次手动备份（05:23 UTC）pg-dump 容器连续失败、达到 backoffLimit，Job 删掉 Pod 后日志丢失，原因没有拿到；
+  随后 3 次（含预算测试）都一次成功。
+
+恢复演练（同一份 627M 备份，05:36 UTC）：Job 65s 完成，
+`restored : 635686|37350|20005|26` / `live now : 635686|37344|20005|26`。outbox 比线上多 6 行是正常的：
+备份之后 order 服务每分钟把已发布的 outbox 搬到 `ops.outbox_archive`（迁移 0026 的保留任务），所以 compose 的
+`restore-check` 只比较 migrations、products 和 orders，不比较 outbox。
 
 ## 灾难恢复（覆盖正式库）
 

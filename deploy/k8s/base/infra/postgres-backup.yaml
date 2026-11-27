@@ -1,5 +1,12 @@
 # =============================================================================
-# PostgreSQL 逻辑备份：每日 pg_dump（自定义格式 -Fc）到 PVC postgres-backups，保留最近 7 份
+# PostgreSQL 逻辑备份：每日 pg_dump（自定义格式 -Fc）到 PVC postgres-backups，保留最近 7 份，且总量不超过空间预算
+#   容量：medium 数据集（约 1340 万行）一份 dump 实测见 docs/runbooks/backup-restore.md「容量与保留」；
+#     PVC = (KEEP 份 + 1 份正在写的 .partial) × 单份大小 × 1.3 余量，向上取整；BUDGET_MB 比 PVC 小一点，给文件系统元数据留余地。
+#   保留：先按空间预算腾位置（预计新备份 = 上一份 × 1.2；从最旧的删，至少留 1 份），dump 成功后再按份数 KEEP 删旧的。
+#     这样即使数据量增长到 7 份放不下，也会自动少留几份而不是写满卷导致备份失败。
+#   为什么脚本里自己算预算：kind 的 local-path 存储不限制 PVC 大小（卷就是节点上的一个目录，df 看到的是整块宿主机磁盘），
+#     超出申请量不会报错；真实集群的块存储会在写满时让 pg_dump 失败。
+#     https://github.com/rancher/local-path-provisioner#cons
 #   pg_dump：      https://www.postgresql.org/docs/current/app-pgdump.html
 #   CronJob：      https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
 #   恢复与演练：   docs/runbooks/backup-restore.md（手动触发：kubectl -n simple create job --from=cronjob/postgres-backup backup-now）
@@ -16,7 +23,7 @@ metadata:
   labels: { app: postgres-backup }
 spec:
   accessModes: [ReadWriteOnce]
-  resources: { requests: { storage: 2Gi } }
+  resources: { requests: { storage: 8Gi } }
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -52,16 +59,33 @@ spec:
                 - name: PGPASSWORD
                   valueFrom: { secretKeyRef: { name: simple-secrets, key: POSTGRES_PASSWORD } }
                 - { name: KEEP, value: "7" }
+                - { name: BUDGET_MB, value: "7600" }    # PVC 8Gi = 8192 MiB，留约 7% 给文件系统
               command: ["/bin/bash", "-ceu"]
               args:
                 - |
-                  f=/backups/simple-$(date -u +%Y%m%dT%H%M%SZ).dump
+                  shopt -s nullglob
+                  cd /backups
+                  rm -fv -- *.partial                              # 上次被杀 / 超时留下的半成品
+                  budget=$((BUDGET_MB * 1024 * 1024))
+                  total() { local n=0 x; for x in simple-*.dump; do n=$((n + $(stat -c %s "$x"))); done; echo "$n"; }
+                  files=(simple-*.dump)
+                  est=0
+                  if ((${#files[@]})); then est=$(( $(stat -c %s "$(ls -1t simple-*.dump | head -1)") * 12 / 10 )); fi
+                  # 先腾空间：已有备份 + 预计新备份超过预算时，从最旧的开始删，但至少保留 1 份
+                  while files=(simple-*.dump); ((${#files[@]} > 1)) && (( $(total) + est > budget )); do
+                    rm -v -- "$(ls -1tr simple-*.dump | head -1)"
+                  done
+                  f=simple-$(date -u +%Y%m%dT%H%M%SZ).dump
                   # 先写临时文件，成功且可读后再改名：目录里只会出现完整的备份
+                  start=$SECONDS
                   pg_dump --format=custom --compress=zstd:3 --no-owner --file="$f.partial"
                   pg_restore --list "$f.partial" > /dev/null      # 校验归档目录可读（不代表能恢复，恢复演练见 runbook）
                   mv "$f.partial" "$f"
-                  echo "backup ok: $f $(du -h "$f" | cut -f1)"
-                  ls -1t /backups/simple-*.dump | tail -n +$((KEEP + 1)) | xargs -r rm -v --
+                  echo "backup ok: /backups/$f $(du -h "$f" | cut -f1) in $((SECONDS - start))s"
+                  ls -1t simple-*.dump | tail -n +$((KEEP + 1)) | xargs -r rm -v --
+                  files=(simple-*.dump)
+                  echo "kept ${#files[@]} backups, $(( $(total) / 1024 / 1024 )) MiB of ${BUDGET_MB} MiB budget"
+                  if (( $(total) > budget )); then echo "WARNING: backups exceed budget; raise the PVC size and BUDGET_MB" >&2; fi
               resources:
                 requests: { cpu: 50m, memory: 64Mi }
                 limits: { memory: 512Mi }
