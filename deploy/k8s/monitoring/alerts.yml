@@ -495,7 +495,7 @@ groups:
   # 高可用：各集群的成员数、主节点、同步副本、故障切换（compose 与 K8S 告警名一致，表达式按各自的指标来源）
   #   PostgreSQL：CloudNativePG 实例内置导出器（cnpg_*，端口 9187）；sync_standbys / timeline 来自
   #     deploy/k8s/base/infra/postgres-cluster.yaml 中的自定义监控查询 simple_replication
-  #     https://cloudnative-pg.io/documentation/current/monitoring/
+  #     https://cloudnative-pg.io/docs/1.30/monitoring/
   #   rw Service 端点：kube-state-metrics 2.20 已没有 kube_endpoint_address（Endpoints 在 K8S 1.33 起弃用，实测该指标不存在，
   #   旧写法的 absent() 分支会永远 firing），改用 EndpointSlice 指标 kube_endpointslice_endpoints；切片名是 <Service 名>-<随机后缀>
   #   https://github.com/kubernetes/kube-state-metrics/blob/main/docs/metrics/service/endpointslice-metrics.md

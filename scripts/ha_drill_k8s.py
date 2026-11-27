@@ -10,8 +10,8 @@
   指标     重复投递计数从 Prometheus（http://127.0.0.1:19090）查询各 Pod 之和；读取前等待一个抓取周期
 
 文档：
-  CNPG 故障转移        https://cloudnative-pg.io/documentation/1.30/failover/
-  CNPG 实例 Pod 管理   https://cloudnative-pg.io/documentation/1.30/instance_manager/
+  CNPG 故障转移        https://cloudnative-pg.io/docs/1.30/failover/
+  CNPG 实例 Pod 管理   https://cloudnative-pg.io/docs/1.30/instance_manager/
   强制删除 Pod         https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/
   EndpointSlice        https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/
   Prometheus HTTP API  https://prometheus.io/docs/prometheus/latest/querying/api/

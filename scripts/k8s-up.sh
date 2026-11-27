@@ -74,7 +74,7 @@ helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator
   -f "$ROOT/deploy/k8s/kafka/strimzi-values.yaml" --wait
 
 echo "==> 8/9 安装 cert-manager、CloudNativePG 与 RabbitMQ Cluster Operator（官方发布清单，自带 CRD）"
-#   CNPG：https://cloudnative-pg.io/documentation/1.30/installation_upgrade/ （--server-side：CRD 超过 client-side apply 的注解大小限制）
+#   CNPG：https://cloudnative-pg.io/docs/1.30/installation_upgrade/ （--server-side：CRD 超过 client-side apply 的注解大小限制）
 #   RabbitMQ Cluster Operator 2.20+ 依赖 cert-manager 签发 webhook 证书，否则 Pod 会卡在
 #     MountVolume secret "cluster-operator-webhook-server-cert" not found。
 #     官方安装说明：https://www.rabbitmq.com/kubernetes/operator/install-operator

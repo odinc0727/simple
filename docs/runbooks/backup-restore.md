@@ -13,7 +13,7 @@
 | 告警 | — | `PostgresBackupTooOld`（>26h 无成功）、`KubeJobFailed` |
 
 **局限**：备份和数据库在同一台机器 / 同一存储，只防误删误改，不防磁盘或节点损坏；逻辑备份只能恢复到备份时刻。
-生产建议用 [CloudNativePG](https://cloudnative-pg.io/documentation/current/backup/) 或
+生产建议用 [CloudNativePG](https://cloudnative-pg.io/docs/1.30/backup/) 或
 [pgBackRest](https://pgbackrest.org/user-guide.html)：WAL 归档 + 基础备份到异地对象存储，支持时间点恢复（PITR）。
 
 ## 恢复演练（不影响线上库）

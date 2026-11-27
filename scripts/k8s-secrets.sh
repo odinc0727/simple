@@ -34,7 +34,7 @@ apply_secret() {  # apply_secret <namespace> <name> <kubectl create secret gener
 apply_secret simple simple-secrets --from-env-file="$ENV_FILE"
 apply_secret simple rabbitmq-users --from-file=20-users.json="$USERS"
 # CloudNativePG 的超级用户密码（spec.superuserSecret）：必须是 kubernetes.io/basic-auth 类型、键 username / password
-#   https://cloudnative-pg.io/documentation/1.30/postgresql_conf/#superuser-access   与 compose 的 POSTGRES_PASSWORD 同源
+#   https://cloudnative-pg.io/docs/1.30/applications/#secrets   与 compose 的 POSTGRES_PASSWORD 同源
 apply_secret simple postgres-superuser --type=kubernetes.io/basic-auth \
   --from-literal=username=postgres --from-literal=password="$(val POSTGRES_PASSWORD)"
 apply_secret simple k6-loadtest --from-literal=LOADTEST_KEY="$(val LOADTEST_KEY)"

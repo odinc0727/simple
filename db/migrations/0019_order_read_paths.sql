@@ -20,7 +20,7 @@
 --    place_order 由 order 服务以单语句事务调用，now() 与 clock_timestamp() 相差不到毫秒级，配额语义不变。
 --
 -- 文档：
---   分区裁剪（含执行期初始裁剪）https://www.postgresql.org/docs/19/ddl-partition-pruning.html
+--   分区裁剪（含执行期初始裁剪）https://www.postgresql.org/docs/19/ddl-partitioning.html#DDL-PARTITION-PRUNING
 --   函数易变性分类              https://www.postgresql.org/docs/19/xfunc-volatility.html
 --   当前时间函数                https://www.postgresql.org/docs/19/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT
 --   SECURITY DEFINER 注意事项    https://www.postgresql.org/docs/19/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY

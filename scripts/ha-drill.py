@@ -31,7 +31,7 @@
 文档：
   k6 JSON 输出   https://grafana.com/docs/k6/latest/results-output/real-time/json/
   Patroni REST   https://patroni.readthedocs.io/en/latest/rest_api.html
-  CloudNativePG  https://cloudnative-pg.io/documentation/current/failover/
+  CloudNativePG  https://cloudnative-pg.io/docs/1.30/failover/
   Redis 集群故障转移 https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/#replica-election-and-promotion
   RabbitMQ quorum 队列 https://www.rabbitmq.com/docs/quorum-queues#leader-election
   Kafka 副本     https://kafka.apache.org/documentation/#replication

@@ -67,7 +67,7 @@ x-patroni: &pg
   mem_limit: 1g
   # Docker 默认 /dev/shm 仅 64MB；压测后对账查询曾报
   # “could not resize shared memory segment ... No space left on device”。
-  # PostgreSQL 动态共享内存（并行查询、hash 等）走 shm：https://www.postgresql.org/docs/current/dynamic-shared-memory.html
+  # PostgreSQL 动态共享内存（并行查询、hash 等）走 shm：https://www.postgresql.org/docs/current/runtime-config-resource.html#GUC-DYNAMIC-SHARED-MEMORY-TYPE
   shm_size: 256m
   restart: unless-stopped
   stop_grace_period: 30s

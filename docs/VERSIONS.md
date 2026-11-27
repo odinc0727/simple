@@ -55,7 +55,7 @@
 | Patroni | **4.1.5**（镜像 `simple/patroni:19-4.1.5`，基于本仓库 PG19 镜像） | https://github.com/patroni/patroni/releases ；https://patroni.readthedocs.io/en/latest/ |
 | etcd | **v3.7.4**（镜像 `quay.io/coreos/etcd:v3.7.4`，distroless，含 `/usr/local/bin/etcdctl`） | https://github.com/etcd-io/etcd/releases |
 | HAProxy | **3.4.8**（镜像 `haproxy:3.4.8-alpine`） | https://www.haproxy.org/ ；https://hub.docker.com/_/haproxy |
-| CloudNativePG（K8S PostgreSQL Operator） | **1.30.2**（清单 `cnpg-1.30.2.yaml`，镜像 `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2`） | https://github.com/cloudnative-pg/cloudnative-pg/releases ；https://cloudnative-pg.io/documentation/1.30/ |
+| CloudNativePG（K8S PostgreSQL Operator） | **1.30.2**（清单 `cnpg-1.30.2.yaml`，镜像 `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2`） | https://github.com/cloudnative-pg/cloudnative-pg/releases ；https://cloudnative-pg.io/docs/1.30/ |
 | cert-manager（K8S；RabbitMQ Cluster Operator 2.20+ 依赖） | **v1.21.3**（清单 `https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml`） | https://github.com/cert-manager/cert-manager/releases ；https://cert-manager.io/docs/installation/kubectl/ |
 | RabbitMQ Cluster Operator（K8S） | **2.23.3**（清单 `https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml`，镜像 `ghcr.io/rabbitmq/cluster-operator:2.23.3`） | https://github.com/rabbitmq/cluster-operator/releases ；https://www.rabbitmq.com/kubernetes/operator/install-operator |
 
@@ -149,5 +149,5 @@ ingress-nginx 社区已停止维护。本项目从来没有用过 ingress-nginx 
 | Apache Kafka（仅 K8S） | 4.3.2（Strimzi 1.3.1 管理） | 4.4.0（compose 使用） | Strimzi 1.3.1（核实时最新）支持的最高 Kafka 为 4.3.2；等 Strimzi 支持 4.4 后把 `kafka.yaml` 的 version / metadataVersion 一起升级 |
 | librabbitmq（payment-adapter） | 0.15（Debian trixie） | 0.18.1 | 使用发行版包避免自行编译；用到的 API（confirm select、basic.publish、heartbeat）在 0.15 中均已提供 |
 | Istio 安装方式 | istioctl 1.32.0（IstioOperator 文件） | Helm chart | 官方 Helm 仓库索引与 OCI 仓库在核实时（2026-11-25）尚无 1.32.0 chart |
-| CloudNativePG 官方支持的 PostgreSQL | 本仓库 PG **19** 镜像跑在 CNPG **1.30.2** 上 | CNPG 1.30.x 文档写明支持 PG 15–18；PG 19 支持从 1.31.0-rc1 起 | 应用栈统一 PG 19。1.30.2 是核实时（2026-11-26）的最新稳定版。已在 kind 上实测初始化、3 实例流复制（quorum）、主库故障切换（19.8s）成功；待 1.31 正式版发布后再去掉本例外说明。 |
+| CloudNativePG 官方支持的 PostgreSQL | 本仓库 PG **19** 镜像跑在 CNPG **1.30.2** 上 | CNPG 1.30.x 文档写明支持 PG 15–18（https://cloudnative-pg.io/docs/1.30/supported_releases/ ）；PG 19 支持从 1.31.0-rc1 起（其发布说明 “PostgreSQL 19 support”） | 应用栈统一 PG 19。1.30.2 是核实时（2026-11-26）的最新稳定版；2026-11-27 UTC+8 复核 GitHub releases：最新稳定版仍是 v1.30.2（2026-11-17 发布），v1.31.0-rc1（2026-11-25）是预发布。CNPG 文档站已从 `/documentation/<版本>/` 迁到 `/docs/<版本>/`（旧地址 404），仓库内链接已全部改为新地址。已在 kind 上实测初始化、3 实例流复制（quorum）、主库故障切换（19.8s）成功；待 1.31 正式版发布后再去掉本例外说明。 |
 

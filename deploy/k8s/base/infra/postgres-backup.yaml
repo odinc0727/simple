@@ -5,7 +5,7 @@
 #   恢复与演练：   docs/runbooks/backup-restore.md（手动触发：kubectl -n simple create job --from=cronjob/postgres-backup backup-now）
 #   告警：         PostgresBackupTooOld（kube-state-metrics kube_cronjob_status_last_successful_time，deploy/k8s/monitoring/alerts.yml）
 # 局限（演示环境）：备份与数据库在同一节点 / 同一存储，只防误删误改，不防节点或磁盘损坏；
-#   生产应使用 CloudNativePG 的 WAL 归档 + 基础备份到对象存储（支持时间点恢复，https://cloudnative-pg.io/documentation/current/backup/ ），
+#   生产应使用 CloudNativePG 的 WAL 归档 + 基础备份到对象存储（支持时间点恢复，https://cloudnative-pg.io/docs/1.30/backup/ ），
 #   或至少把 dump 上传到异地对象存储。
 # 使用与数据库相同的镜像，保证 pg_dump 主版本 ≥ 服务器版本。
 # =============================================================================

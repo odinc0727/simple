@@ -116,7 +116,7 @@ https://developer.hashicorp.com/vault/docs/secrets/databases/postgresql ——Va
 
 | 组件 | 生产建议 |
 |---|---|
-| PostgreSQL | CloudNativePG 自动生成并轮换应用用户 Secret：https://cloudnative-pg.io/documentation/current/applications/ |
+| PostgreSQL | CloudNativePG 自动生成并轮换应用用户 Secret：https://cloudnative-pg.io/docs/1.30/applications/ |
 | RabbitMQ | Messaging Topology Operator 的 `User` 资源引用 Secret：https://www.rabbitmq.com/kubernetes/operator/using-topology-operator#users-and-user-permissions ；或 Vault RabbitMQ secrets engine 动态用户 |
 | APISIX 消费者 key | APISIX Secret 资源直接引用 Vault：https://apisix.apache.org/docs/apisix/terminology/secret/ |
 | 支付 HMAC 密钥 | 与支付渠道约定的密钥放 Vault KV，双密钥并行验签实现无中断轮换 |

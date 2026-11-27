@@ -60,7 +60,7 @@ export default function () {
   }
   const ok = check(res, { 'order created': (r) => r.status === 201 });
   // 失败样本必须带状态码 / 响应体 / 追踪 ID，才能和 order、inventory、Tempo 对上，而不是只看到 checks 计数。
-  // k6 console 会进 stdout：https://grafana.com/docs/k6/latest/javascript-api/init-context/console/
+  // k6 console 会进 stdout：https://grafana.com/docs/k6/latest/using-k6/k6-options/reference/#console-output
   if (!ok) {
     const headers = res.headers || {};
     const trace = headers['Traceresponse'] || headers['Traceparent'] || headers['X-Trace-Id'] || headers['Trace-Id'] || '';

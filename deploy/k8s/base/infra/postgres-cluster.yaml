@@ -1,13 +1,13 @@
 # =============================================================================
 # PostgreSQL 19（PostGIS 3.7 + pgvector 0.8.7）高可用集群 —— CloudNativePG 1.30.2 Operator 管理，3 实例（1 主 2 副本）
-#   文档（1.30）：https://cloudnative-pg.io/documentation/1.30/
-#     Cluster CRD          https://cloudnative-pg.io/documentation/1.30/cloudnative-pg.v1/#postgresql-cnpg-io-v1-Cluster
-#     复制与同步复制        https://cloudnative-pg.io/documentation/1.30/replication/
-#     故障切换              https://cloudnative-pg.io/documentation/1.30/failover/
-#     Service（rw/ro/r）    https://cloudnative-pg.io/documentation/1.30/service_management/
-#     监控（9187 导出器）   https://cloudnative-pg.io/documentation/1.30/monitoring/
-#     调度 / 反亲和         https://cloudnative-pg.io/documentation/1.30/scheduling/
-#     自定义镜像要求        https://cloudnative-pg.io/documentation/1.30/container_images/
+#   文档（1.30）：https://cloudnative-pg.io/docs/1.30/
+#     Cluster CRD          https://cloudnative-pg.io/docs/1.30/cloudnative-pg.v1/#cluster
+#     复制与同步复制        https://cloudnative-pg.io/docs/1.30/replication/
+#     故障切换              https://cloudnative-pg.io/docs/1.30/failover/
+#     Service（rw/ro/r）    https://cloudnative-pg.io/docs/1.30/service_management/
+#     监控（9187 导出器）   https://cloudnative-pg.io/docs/1.30/monitoring/
+#     调度 / 反亲和         https://cloudnative-pg.io/docs/1.30/scheduling/
+#     自定义镜像要求        https://cloudnative-pg.io/docs/1.30/container_images/
 #
 # Operator 自动创建的 Service（应用连接串因此从 postgres 改为 postgres-rw / postgres-ro）：
 #   postgres-rw  → 当前主库（读写；所有服务、迁移 Job、备份、postgres_exporter）
@@ -49,7 +49,7 @@ spec:
       log_min_duration_statement: "200"
       pg_stat_statements.track: all
       # auto_explain：CNPG 检测到 auto_explain.* 参数后会自动把它加进 shared_preload_libraries（无需手写）
-      #   https://cloudnative-pg.io/documentation/current/postgresql_conf/#enabling-auto_explain
+      #   https://cloudnative-pg.io/docs/1.30/postgresql_conf/#enabling-auto_explain
       #   https://www.postgresql.org/docs/19/auto-explain.html
       #   取值与 compose 的 docker/patroni/patroni.yml 保持一致，含义见那里的注释与 docs/db-performance.md
       track_io_timing: "on"
@@ -113,7 +113,7 @@ spec:
 ---
 # 自定义监控查询：同步副本数与时间线（告警 PostgresNoSyncStandby / PostgresFailoverOccurred，看板“simple 高可用集群”）。
 #   在每个实例上执行；副本上 pg_stat_replication 为空 → 0，所以告警取 max()。
-#   格式：https://cloudnative-pg.io/documentation/1.30/monitoring/#user-defined-metrics
+#   格式：https://cloudnative-pg.io/docs/1.30/monitoring/#user-defined-metrics
 apiVersion: v1
 kind: ConfigMap
 metadata:
