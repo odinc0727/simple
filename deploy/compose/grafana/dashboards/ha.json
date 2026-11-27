@@ -322,8 +322,8 @@
       "type": "prometheus",
       "uid": "prometheus"
      },
-     "expr": "sum by (endpoint) (kube_endpoint_address{namespace=\"simple\", endpoint=~\"postgres-r.*\", ready=\"true\"})",
-     "legendFormat": "Service {{endpoint}}",
+     "expr": "sum by (endpointslice) (kube_endpointslice_endpoints{namespace=\"simple\", endpointslice=~\"postgres-r.*\", ready=\"true\"})",
+     "legendFormat": "Service {{endpointslice}}",
      "refId": "B"
     }
    ]

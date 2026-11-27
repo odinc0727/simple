@@ -240,3 +240,25 @@ tests:
             exp_annotations:
               summary: "入口网关 5xx 比例 10%"
               runbook: docs/runbooks/alerts.md#ingressgateway5xxrate
+
+  # PostgresRwEndpointMissing（EndpointSlice 版）：postgres-rw 的切片有 1 个就绪端点时不告警；端点消失（stale）后 30s 告警。
+  #   postgres-r 的切片（另一个 Service）不能算进来。该规则以前用 kube_endpoint_address，kube-state-metrics 2.20 没有这个指标，
+  #   在真实集群里 absent() 分支永远 firing（2026-11-27 在 kind 上发现）。
+  - interval: 1m
+    input_series:
+      - series: 'kube_endpointslice_endpoints{namespace="simple",endpointslice="postgres-rw-abcde",ready="true"}'
+        values: '1 1 1 stale'
+      - series: 'kube_endpointslice_endpoints{namespace="simple",endpointslice="postgres-r-xyz12",ready="true"}'
+        values: '1x6'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: PostgresRwEndpointMissing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PostgresRwEndpointMissing
+        exp_alerts:
+          - exp_labels: { severity: critical, namespace: simple, ready: "true" }   # absent() 带出等值匹配的标签
+            exp_annotations:
+              summary: "读写入口（postgres:5432 / postgres-rw）后面没有可用的主库"
+              runbook: docs/runbooks/alerts.md#postgresrwendpointmissing
+
