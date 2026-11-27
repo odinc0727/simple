@@ -46,7 +46,7 @@ function load(file: string, pkg: string[], svc: string): grpc.ServiceClientConst
   return (node as Record<string, grpc.ServiceClientConstructor>)[svc]!;
 }
 
-export interface OrderItemMsg { productId: string; quantity: number; unitPriceCents: string }
+interface OrderItemMsg { productId: string; quantity: number; unitPriceCents: string }
 export interface OrderMsg {
   orderId: string; customerId: string; status: string;
   subtotalCents: string; discountCents: string; totalCents: string;

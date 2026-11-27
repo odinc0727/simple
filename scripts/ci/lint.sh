@@ -33,7 +33,8 @@ step "Python: ruff check"
 docker run --rm "${U[@]}" -v "$ROOT":/src -w /src ghcr.io/astral-sh/ruff:0.17.6 check --no-cache services/notification scripts tools
 
 step "Shell: shellcheck"
-docker run --rm "${U[@]}" -v "$ROOT":/mnt -w /mnt koalaman/shellcheck:v0.11.0 -S warning scripts/*.sh scripts/ci/*.sh
+docker run --rm "${U[@]}" -v "$ROOT":/mnt -w /mnt koalaman/shellcheck:v0.11.0 -S warning scripts/*.sh scripts/ci/*.sh scripts/lib/*.sh \
+  deploy/compose/redis/redis-start.sh docker/patroni/*.sh
 
 step "GitHub Actions: actionlint"
 docker run --rm "${U[@]}" -v "$ROOT":/repo -w /repo rhysd/actionlint:1.7.12 -no-color

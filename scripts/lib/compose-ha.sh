@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # =============================================================================
-# compose 高可用拓扑下“找到正确的容器去执行命令”的公共函数（被 smoke.sh / db-check.sh / pg-backup.sh / ha-drill.sh 等 source）
+# compose 高可用拓扑下“找到正确的容器去执行命令”的公共函数（被 smoke.sh / db-check.sh / pg-backup.sh / reconcile.sh / seed-load.sh / seed-restock.sh source）
 #
 # 背景：PostgreSQL、RabbitMQ、Kafka、Redis 都是多节点，没有固定名为 postgres / rabbitmq / kafka 的容器了
 #   （postgres、rabbitmq 只是 HAProxy 的网络别名）。主库会随故障切换在 pg-0/1/2 之间移动，

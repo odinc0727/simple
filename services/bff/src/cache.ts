@@ -27,7 +27,7 @@ export interface KV {
   set(key: string, value: string, mode: 'EX', seconds: number): Promise<unknown>;
 }
 
-export const cacheOps = new Counter({
+const cacheOps = new Counter({
   name: 'bff_cache_total',
   help: 'BFF Redis 读缓存结果（hit / miss / error / bypass）；error 与 bypass 时直接查数据库',
   labelNames: ['result'] as const,

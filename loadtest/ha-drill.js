@@ -1,11 +1,11 @@
 // =============================================================================
-// k6：高可用故障演练期间的持续负载（scripts/ha-drill.sh 调用，一般不单独运行）
+// k6：高可用故障演练期间的持续负载（scripts/ha-drill.py 调用，compose 与 K8S 共用；一般不单独运行）
 // =============================================================================
 // 与 order.js 的区别：
 //   - 只下单（写路径：order → PostgreSQL 主库 → outbox → RabbitMQ / Kafka），外加每 5 次一次 BFF 商品查询（Redis 读缓存路径）
 //   - 每个请求带唯一 Idempotency-Key（经 Redis 快速路径）
 //   - 请求超时 5s：故障切换期间卡住的请求按失败计，而不是等 k6 默认的 60s
-//   - 不设阈值：失败是演练要测量的对象，由 ha-drill.sh 从 --out json 的逐请求数据统计失败数与失败时间窗
+//   - 不设阈值：失败是演练要测量的对象，由 ha-drill.py 从 --out json 的逐请求数据统计失败数与失败时间窗
 // 参数：-e RATE=20 -e DURATION=120s -e BASE_URL=http://order:8080 -e BFF_URL=http://bff:4000
 // 文档：JSON 输出 https://grafana.com/docs/k6/latest/results-output/real-time/json/
 //       请求参数 timeout https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/
