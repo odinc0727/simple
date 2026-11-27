@@ -8,7 +8,9 @@
 #   库存核对是全量的：stock.reserved 必须等于该 (商品, 仓库) 上 held + confirmed 预占之和。
 # 写法：全部是集合运算（先聚合再关联）。逐行关联子查询的旧写法在真实数据集（8.8 万库存行 × 105 万预占，
 #   预占表没有 (product_id, warehouse_id) 索引）上 120s 超时仍未完成，集合写法约 0.4s（docs/db-performance.md）。
-# Kafka 消费积压取自 Prometheus（compose 需 --profile obs；K8S 为 Strimzi 的 Kafka Exporter）：sum(kafka_consumergroup_lag)。
+# Kafka 消费积压取自 Prometheus（compose 需 --profile obs；K8S 为 Strimzi 的 Kafka Exporter）：sum(clamp_min(kafka_consumergroup_lag, 0))。
+#   clamp_min：分区从未收到过消息时消费组没有已提交位移，kafka_exporter 报 -1（kafka-consumer-groups.sh 对同一分区显示 LAG "-"，
+#   实测全新 compose 只下 4 单时 6 个分区里有 2 个为 -1，真实积压是 0）。负数不是积压，不钳到 0 会让总和变成 -2 而对账误报失败。
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
@@ -74,7 +76,7 @@ SELECT 'orders='                     || (SELECT count(*) FROM o)
 SQL
 )"
 echo "$out"
-lag="$(curl -fs "$PROM_URL/api/v1/query?query=sum(kafka_consumergroup_lag)" 2>/dev/null \
+lag="$(curl -fs "$PROM_URL/api/v1/query?query=sum(clamp_min(kafka_consumergroup_lag,0))" 2>/dev/null \
   | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(r[0]["value"][1] if r else "n/a")' 2>/dev/null || echo n/a)"
 echo "kafka_lag=$lag"
 # orders / created_events 之外的计数都必须为 0；created_events 必须等于 orders
