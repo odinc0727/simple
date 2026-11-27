@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 在 kind 中部署整套系统：kind（1 控制面 + 3 worker）+ Istio(istioctl) + Prometheus(Helm) + Strimzi(Helm)
+# 在 kind 中部署整套系统：kind（1 控制面 + 3 worker）+ Gateway API CRD + Istio(istioctl) + Prometheus(Helm) + Strimzi(Helm)
 #   + CloudNativePG / RabbitMQ Cluster Operator（官方发布清单）+ 应用/策略/APISIX/Kafka/Redis(Kustomize)
 #   用法：scripts/k8s-up.sh            （需要 docker、kind、kubectl、istioctl、helm、kustomize 在 PATH 中）
 #   清理：kind delete cluster --name simple
@@ -10,6 +10,7 @@
 #       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0 / Alertmanager v0.35.1 / kube-state-metrics v2.20.0）/ APISIX 3.21.0 /
 #       Strimzi 1.3.1（Kafka 4.3.2，KRaft）/ CloudNativePG 1.30.2 / RabbitMQ Cluster Operator 2.23.3
 #       / cert-manager 1.21.3（Operator 2.20+ 依赖，用来签发 webhook 证书）/ Redis 8.12.0
+#       / Gateway API v1.7.0（standard 通道；入口与网格路由都用它，实现方 Istio）
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,22 +27,38 @@ images=(
   simple/analytics:dev simple/bff:dev simple/web:dev
 )
 
-echo "==> 1/8 构建迁移镜像"
+echo "==> 1/9 构建迁移镜像"
 docker build -q -f "$ROOT/db/migrate.Dockerfile" -t simple/migrate:dev "$ROOT" >/dev/null
 
-echo "==> 2/8 创建 kind 集群"
+echo "==> 2/9 创建 kind 集群"
 kind get clusters | grep -qx "$CLUSTER" || kind create cluster --config "$ROOT/deploy/k8s/kind/cluster.yaml" --wait 120s
 
-echo "==> 3/8 导入镜像（kind load docker-image）"
+echo "==> 3/9 导入镜像（kind load docker-image）"
 for img in "${images[@]}"; do
   kind load docker-image --name "$CLUSTER" "$img" >/dev/null
   echo "    loaded $img"
 done
 
-echo "==> 4/8 安装 Istio（istioctl）"
+echo "==> 4/9 安装 Gateway API CRD（v1.7.0，standard 通道）"
+# 入口（deploy/k8s/gateway/ingress.yaml：Gateway + HTTPRoute）与网格路由（deploy/k8s/mesh/http-routes.yaml：GAMMA HTTPRoute）
+#   都用 Gateway API，实现方是 Istio（istiod 默认开启 PILOT_ENABLE_GATEWAY_API，并自动创建 GatewayClass istio）。
+#   standard 通道即可：本项目用到的 HTTPRoute timeouts / retry 在 v1.7.0 都已进入 standard（retry 于 v1.7.0 毕业，GEP-1731）。
+#   --server-side：v1.6 起 CRD 超过 client-side apply 的 last-applied 注解大小上限。
+#   先于 Istio 安装：Istio 官方步骤也是先装 CRD；istiod 启动后也会动态发现后装的 CRD。
+#   Istio 1.32.0 文档示例与其 go.mod 用的是 v1.6.1；v1.7.0 对 v1 资源向后兼容，Istio 只设最低版本（无上限），
+#   本仓库在 kind 上实测 v1.7.0 + Istio 1.32.0（见 docs/VERSIONS.md）。
+#   https://gateway-api.sigs.k8s.io/guides/getting-started/#install-standard-channel
+#   https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0
+#   https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#setup
+"${K[@]}" apply --server-side --force-conflicts \
+  -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml >/dev/null
+"${K[@]}" wait --for=condition=Established --timeout=60s \
+  crd/gateways.gateway.networking.k8s.io crd/httproutes.gateway.networking.k8s.io
+
+echo "==> 5/9 安装 Istio（istioctl）"
 istioctl install --context "kind-$CLUSTER" -f "$ROOT/deploy/k8s/istio/istio-operator.yaml" -y
 
-echo "==> 5/8 安装 Prometheus + Alertmanager + kube-state-metrics（Helm）"
+echo "==> 6/9 安装 Prometheus + Alertmanager + kube-state-metrics（Helm）"
 # 先建 monitoring 命名空间中的告警规则 ConfigMap 与 alert-sink：chart 的 Prometheus Pod 挂载该 ConfigMap，缺失会卡在 ContainerCreating
 kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/monitoring" | "${K[@]}" apply -f -
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
@@ -49,14 +66,14 @@ helm repo update prometheus-community >/dev/null
 helm upgrade --install prometheus prometheus-community/prometheus --kube-context "kind-$CLUSTER" \
   --namespace monitoring --create-namespace --version 30.0.1 -f "$ROOT/deploy/k8s/prometheus/values.yaml" --wait
 
-echo "==> 6/8 安装 Strimzi Cluster Operator（Helm OCI chart，命名空间 kafka，只监视本命名空间）"
+echo "==> 7/9 安装 Strimzi Cluster Operator（Helm OCI chart，命名空间 kafka，只监视本命名空间）"
 #   https://strimzi.io/docs/operators/latest/deploying#deploying-cluster-operator-helm-chart-str
 #   chart 自带 CRD（kafka.strimzi.io/v1），必须先于 Kustomize 中的 Kafka / KafkaNodePool / KafkaTopic 安装
 helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator --version 1.3.1 \
   --kube-context "kind-$CLUSTER" --namespace kafka --create-namespace \
   -f "$ROOT/deploy/k8s/kafka/strimzi-values.yaml" --wait
 
-echo "==> 7/8 安装 cert-manager、CloudNativePG 与 RabbitMQ Cluster Operator（官方发布清单，自带 CRD）"
+echo "==> 8/9 安装 cert-manager、CloudNativePG 与 RabbitMQ Cluster Operator（官方发布清单，自带 CRD）"
 #   CNPG：https://cloudnative-pg.io/documentation/1.30/installation_upgrade/ （--server-side：CRD 超过 client-side apply 的注解大小限制）
 #   RabbitMQ Cluster Operator 2.20+ 依赖 cert-manager 签发 webhook 证书，否则 Pod 会卡在
 #     MountVolume secret "cluster-operator-webhook-server-cert" not found。
@@ -81,7 +98,7 @@ done
 "${K[@]}" -n cnpg-system rollout status deploy/cnpg-controller-manager --timeout=300s
 "${K[@]}" -n rabbitmq-system rollout status deploy/rabbitmq-cluster-operator --timeout=300s
 
-echo "==> 8/8 部署应用 + Istio 策略 + APISIX + 可观测性 + Kafka + 数据层集群（Kustomize）"
+echo "==> 9/9 部署应用 + 网格策略（Gateway API HTTPRoute + Istio DestinationRule/PeerAuthentication）+ 入口（Gateway API + APISIX）+ 可观测性 + Kafka + 数据层集群（Kustomize）"
 # 密钥：仓库中没有任何明文密钥。先生成 / 补齐 deploy/compose/.env（幂等），再据此创建各命名空间的 Secret
 python3 "$ROOT/scripts/gen-secrets.py"
 "$ROOT/scripts/k8s-secrets.sh" "kind-$CLUSTER"
@@ -93,6 +110,9 @@ kustomize build --load-restrictor LoadRestrictionsNone "$ROOT/deploy/k8s/overlay
 "${K[@]}" -n simple wait --for=condition=complete job/migrate --timeout=600s
 "${K[@]}" -n simple rollout status deploy --timeout=300s
 "${K[@]}" -n gateway rollout status deploy/apisix --timeout=180s
+# 入口网关：Gateway Programmed 表示 Istio 已生成并配置好 Deployment/Service simple-ingress-istio
+"${K[@]}" -n gateway wait gateway.gateway.networking.k8s.io/simple-ingress --for=condition=Programmed --timeout=180s
+"${K[@]}" -n gateway rollout status deploy/simple-ingress-istio --timeout=180s
 "${K[@]}" -n observability rollout status deploy --timeout=300s
 "${K[@]}" -n observability rollout status ds/otel-collector --timeout=180s
 # Kafka 由 Operator 异步创建（拉取镜像 + 首次格式化 KRaft 存储），Ready 条件代表 broker 与 entity operator 均就绪

@@ -1,0 +1,110 @@
+# =============================================================================
+# 南北向入口：Kubernetes Gateway API（standard 通道 v1.7.0），实现方为 Istio 1.32（GatewayClass istio）
+#   链路：127.0.0.1:18080（kind extraPortMappings）→ NodePort 30080 → Istio 入口网关（本文件的 Gateway，
+#         Istio 自动部署的 Deployment/Service simple-ingress-istio，2 副本 + PDB）→ HTTPRoute → APISIX（standalone，
+#         限流 / 熔断 / key-auth / prometheus / opentelemetry 全部留在 apisix.yaml）→ 网格内 bff / web
+#   不使用 ingress-nginx，也不使用 Ingress 资源（ingress-nginx 社区已停止维护）。
+#   为什么选"Istio 实现 Gateway API + APISIX 继续 standalone"而不是 APISIX Ingress Controller：见 deploy/k8s/README.md 第 1 节
+#     与 docs/VERSIONS.md「Gateway API」。
+# 文档：
+#   Istio 的 Gateway API 实现：      https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/
+#   自动部署与 parametersRef 定制：  https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#automated-deployment
+#   Gateway / HTTPRoute 规范：       https://gateway-api.sigs.k8s.io/reference/api-spec/1.7/spec/
+#   Gateway API v1.7.0 发布：        https://github.com/kubernetes-sigs/gateway-api/releases/tag/v1.7.0
+# =============================================================================
+
+# Istio 为 Gateway 生成的 Deployment / Service / PodDisruptionBudget 的定制（Strategic Merge Patch 叠加在生成结果上）。
+#   支持的键：deployment / service / serviceAccount / horizontalPodAutoscaler / podDisruptionBudget；
+#   HPA 与 PDB 默认不创建，出现对应键时才创建（Istio 1.32 源码 pilot/pkg/config/kube/gatewaycommon/deploymentcontroller.go）。
+#   必须与 Gateway 在同一命名空间。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: simple-ingress-options
+  namespace: gateway
+data:
+  # 2 副本，按节点打散（kind 有 3 个 worker）；入口网关是纯 Envoy，无状态
+  deployment: |
+    spec:
+      replicas: 2
+      template:
+        spec:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  gateway.networking.k8s.io/gateway-name: simple-ingress
+          containers:
+            - name: istio-proxy
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { memory: 512Mi }
+  # Istio 生成的 Service 默认是 LoadBalancer，kind 没有 LB 实现，这里改成 NodePort 并固定 nodePort：
+  #   kind 的 extraPortMappings 把 127.0.0.1:18080 映射到节点的 30080（deploy/k8s/kind/cluster.yaml，保持不变）。
+  #   ports 的合并键是 port：只给 80 端口补 nodePort，15021（健康检查端口）保持 Istio 生成的样子。
+  #   不用注解 networking.istio.io/service-type：Istio 1.32 会在 Gateway 状态里报它已废弃（DeprecateFieldUsage）。
+  service: |
+    spec:
+      type: NodePort
+      ports:
+        - port: 80
+          nodePort: 30080
+  # 自愿中断（节点排空、滚动升级）时至少保留 1 个入口网关副本；selector 由 Istio 模板按 gateway-name 标签生成
+  podDisruptionBudget: |
+    spec:
+      minAvailable: 1
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: simple-ingress
+  namespace: gateway
+spec:
+  gatewayClassName: istio
+  infrastructure:
+    parametersRef: { group: "", kind: ConfigMap, name: simple-ingress-options }
+  listeners:
+    # 明文 HTTP（本地 kind 只绑定 127.0.0.1）。生产在这里加 HTTPS 监听器 + tls.certificateRefs（cert-manager 签发）：
+    #   https://gateway-api.sigs.k8s.io/guides/tls/
+    - name: http
+      port: 80
+      protocol: HTTP
+      allowedRoutes:
+        namespaces: { from: Same }
+---
+# 所有路径交给 APISIX：路由级的限流 / 熔断 / 鉴权仍由 APISIX（apisix.yaml）决定，入口网关只负责接入与负载均衡。
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: apisix
+  namespace: gateway
+spec:
+  parentRefs: [{ name: simple-ingress }]
+  rules:
+    - name: all
+      matches: [{ path: { type: PathPrefix, value: / } }]
+      backendRefs: [{ name: apisix, port: 9080 }]
+      # 总超时 30s：大于 APISIX 到 bff 的 read 10s × (1 + retries 1) + 连接 2s，避免入口先于 APISIX 超时
+      timeouts: { request: 30s }
+      # 只重试"后端没有处理"的请求（Istio 1.32 生成 retryOn connect-failure,refused-stream,unavailable,cancelled；
+      #   不配 codes，所以不按 5xx 重试，非幂等的下单 POST 不会被重复执行）。用来吸收 APISIX Pod 被删除 / 重启瞬间的连接失败。
+      #   https://gateway-api.sigs.k8s.io/geps/gep-1731/
+      retry: { attempts: 2 }
+---
+# APISIX 只接收来自入口网关（以及其他网格内工作负载）的 mTLS 流量：之前 APISIX Service 直接以 NodePort 暴露，
+#   gateway 命名空间只能用默认的 PERMISSIVE；现在明文入口在 Istio 入口网关上终结，APISIX 可以收紧为 STRICT。
+#   入口网关自身的监听器不受 PeerAuthentication 约束（它接收的就是集群外的明文流量）。
+#   Prometheus 抓取 APISIX 指标走 Istio 指标合并端口 15020（不经 mTLS），不受影响。
+#   https://istio.io/latest/docs/reference/config/security/peer_authentication/
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: apisix
+  namespace: gateway
+spec:
+  selector:
+    matchLabels: { app: apisix }
+  mtls:
+    mode: STRICT

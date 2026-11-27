@@ -1,10 +1,10 @@
 # =============================================================================
-# 集群内 k6 压测 Job：从集群内部经 APISIX Service（apisix.gateway:9080）压 GraphQL
+# 集群内 k6 压测 Job：从集群内部经 Gateway API 入口网关（Service simple-ingress-istio.gateway:80）→ APISIX 压 GraphQL
 #   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/loadtest | kubectl apply -f -
 #   kubectl -n simple logs -f job/k6-graphql
 #   参数改 args 中的 -e RATE / -e DURATION；重新运行前先 kubectl -n simple delete job k6-graphql
 #   真实数据集的抽样文件见下方 volume k6-hot（可选）
-# 不注入 sidecar：k6 作为“集群外客户端”的替身，直接访问网关（gateway 命名空间 PERMISSIVE，接受明文）
+# 不注入 sidecar：k6 作为“集群外客户端”的替身，以明文访问入口网关（与宿主机经 18080 进来的流量走同一条链路）
 # k6 镜像：grafana/k6:2.4.0（与 compose 一致）
 # 文档：k6 https://grafana.com/docs/k6/latest/  ·  Job https://kubernetes.io/docs/concepts/workloads/controllers/job/
 # =============================================================================

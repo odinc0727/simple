@@ -3,7 +3,11 @@
 #   istioctl 安装：https://istio.io/latest/docs/setup/install/istioctl/
 #   配置档（profile）：https://istio.io/latest/docs/setup/additional-setup/config-profiles/
 #   说明：Istio 官方 Helm 仓库索引暂未出现 1.32.0（核实于 2026-11-25），因此用同版本 istioctl 安装。
-# minimal：只装 istiod（不装 ingress/egress gateway；南北向入口由 APISIX 承担）
+# minimal：只装 istiod（不装 Istio 自己的 ingress/egress gateway Helm 组件）。
+#   南北向入口用 Gateway API：deploy/k8s/gateway/ingress.yaml 的 Gateway（GatewayClass istio）由 istiod 的部署控制器
+#   自动创建入口网关 Deployment/Service（simple-ingress-istio），其后是 APISIX。Gateway API 支持在 istiod 中默认开启
+#   （PILOT_ENABLE_GATEWAY_API=true），只需先装 CRD（scripts/k8s-up.sh 第 4 步）。
+#   https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#automated-deployment
 # =============================================================================
 apiVersion: install.istio.io/v1alpha1
 kind: IstioOperator

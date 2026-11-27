@@ -1,12 +1,17 @@
-# APISIX 网关（standalone 模式，无 etcd）：apisix.k8s.yaml 为 Deployment/Service，
-# config.yaml（静态配置）与 apisix.yaml（路由声明）生成 ConfigMap apisix-conf，与 compose 共用同一份路由。
+# 入口（仅 K8S；compose 栈里没有 APISIX，也没有这层入口）：
+#   ingress.yaml     Gateway API 入口（Gateway + HTTPRoute，实现方 Istio，GatewayClass istio）+ APISIX 的 PeerAuthentication
+#   apisix.k8s.yaml  APISIX 网关（standalone 模式，无 etcd）的 Namespace / Deployment（2 副本）/ Service / PDB
+#   config.yaml（静态配置）与 apisix.yaml（路由与插件声明，单一来源）生成 ConfigMap apisix-conf。
+#   需要先安装 Gateway API CRD（scripts/k8s-up.sh 第 4 步）。
 #   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/gateway | kubectl apply -f -
-# 文档：APISIX standalone https://apisix.apache.org/docs/apisix/deployment-modes/#standalone
+# 文档：Gateway API（Istio）https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/
+#       APISIX standalone https://apisix.apache.org/docs/apisix/deployment-modes/#standalone
 #       Kustomize configMapGenerator https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - apisix.k8s.yaml
+  - ingress.yaml
 configMapGenerator:
   - name: apisix-conf
     namespace: gateway

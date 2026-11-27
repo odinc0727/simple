@@ -1,5 +1,5 @@
 // =============================================================================
-// k6 压测脚本：经 APISIX 网关压 GraphQL BFF（集群内运行，见 deploy/k8s/loadtest/k6-job.yaml）
+// k6 压测脚本：经 Gateway API 入口网关 → APISIX 压 GraphQL BFF（集群内运行，见 deploy/k8s/loadtest/k6-job.yaml）
 // =============================================================================
 // 流量构成（客户、商品、搜索词都从真实数据集按热度抽样，见 loadtest/lib/hot.js）：
 //   25% 类目分页列表、20% 商品名搜索、15% 商品详情 + 相似推荐、
@@ -19,7 +19,9 @@ import { check } from 'k6';
 import { Counter } from 'k6/metrics';
 import { cart, categories, customers, keywords, pick, products, weighted } from './lib/hot.js';
 
-const BASE = __ENV.BASE_URL || 'http://apisix.gateway:9080';
+// 默认目标：Istio 为 Gateway simple-ingress 生成的 Service（与宿主机 127.0.0.1:18080 走同一条链路：入口网关 → APISIX）。
+//   APISIX Service 现在只接收网格内 mTLS（PeerAuthentication STRICT），不带 sidecar 的 k6 不能再直接访问 apisix.gateway:9080。
+const BASE = __ENV.BASE_URL || 'http://simple-ingress-istio.gateway';
 // 没有默认值（仓库里不放密钥）：K8S Job 从 Secret 注入；compose 直接压 bff 时不需要（不经 APISIX）
 const KEY = __ENV.LOADTEST_KEY || '';
 const gatewayLimited = new Counter('gateway_rate_limited');

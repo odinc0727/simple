@@ -1,10 +1,12 @@
-# Istio 流量与安全策略（需先安装 Istio CRD：istioctl install）
+# 网格（东西向）流量与安全策略
+#   需要先安装 Istio（istioctl install）与 Gateway API CRD（standard 通道 v1.7.0，见 scripts/k8s-up.sh）
 # 文档：PeerAuthentication https://istio.io/latest/docs/reference/config/security/peer_authentication/
-#       DestinationRule https://istio.io/latest/docs/reference/config/networking/destination-rule/
-#       VirtualService https://istio.io/latest/docs/reference/config/networking/virtual-service/
+#       DestinationRule    https://istio.io/latest/docs/reference/config/networking/destination-rule/
+#       HTTPRoute（GAMMA） https://gateway-api.sigs.k8s.io/docs/mesh/mesh-overview/ ，https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#mesh-traffic
+# 原 VirtualService 已由 http-routes.yaml 取代（不要同时为同一 Service 配置两套路由）。
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - peer-authentication.yaml
   - destination-rules.yaml
-  - virtual-services.yaml
+  - http-routes.yaml
