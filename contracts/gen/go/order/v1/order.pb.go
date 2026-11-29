@@ -1,7 +1,7 @@
 // =============================================================================
 // simple.order.v1 —— 订单服务契约
 // 实现方：services/order（Go）
-// 调用方：services/bff（Node.js GraphQL BFF）、k6 压测（也可走 HTTP/JSON 端点）
+// 调用方：services/bff（Node.js GraphQL BFF：下单、订单详情、我的订单、状态时间线）、k6 压测（也可走 HTTP/JSON 端点）
 // 文档：proto3 https://protobuf.dev/programming-guides/proto3/  ·  Go 服务端 https://grpc.io/docs/languages/go/
 //       契约演进规则（只增字段、不复用编号） https://protobuf.dev/programming-guides/proto3/#updating
 // =============================================================================
@@ -458,6 +458,343 @@ func (x *GetOrderResponse) GetOrder() *Order {
 	return nil
 }
 
+type ListCustomerOrdersRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CustomerId    string                 `protobuf:"bytes,1,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"` // 1..50，<=0 时取 20
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCustomerOrdersRequest) Reset() {
+	*x = ListCustomerOrdersRequest{}
+	mi := &file_simple_order_v1_order_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCustomerOrdersRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCustomerOrdersRequest) ProtoMessage() {}
+
+func (x *ListCustomerOrdersRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_simple_order_v1_order_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCustomerOrdersRequest.ProtoReflect.Descriptor instead.
+func (*ListCustomerOrdersRequest) Descriptor() ([]byte, []int) {
+	return file_simple_order_v1_order_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ListCustomerOrdersRequest) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
+}
+
+func (x *ListCustomerOrdersRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+type OrderSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OrderId       string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	TotalCents    int64                  `protobuf:"varint,3,opt,name=total_cents,json=totalCents,proto3" json:"total_cents,omitempty"`
+	ItemCount     int32                  `protobuf:"varint,4,opt,name=item_count,json=itemCount,proto3" json:"item_count,omitempty"` // 明细件数之和
+	CreatedAt     string                 `protobuf:"bytes,5,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`  // RFC 3339
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OrderSummary) Reset() {
+	*x = OrderSummary{}
+	mi := &file_simple_order_v1_order_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OrderSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OrderSummary) ProtoMessage() {}
+
+func (x *OrderSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_simple_order_v1_order_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OrderSummary.ProtoReflect.Descriptor instead.
+func (*OrderSummary) Descriptor() ([]byte, []int) {
+	return file_simple_order_v1_order_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *OrderSummary) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *OrderSummary) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *OrderSummary) GetTotalCents() int64 {
+	if x != nil {
+		return x.TotalCents
+	}
+	return 0
+}
+
+func (x *OrderSummary) GetItemCount() int32 {
+	if x != nil {
+		return x.ItemCount
+	}
+	return 0
+}
+
+func (x *OrderSummary) GetCreatedAt() string {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return ""
+}
+
+type ListCustomerOrdersResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Orders        []*OrderSummary        `protobuf:"bytes,1,rep,name=orders,proto3" json:"orders,omitempty"` // created_at 降序
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListCustomerOrdersResponse) Reset() {
+	*x = ListCustomerOrdersResponse{}
+	mi := &file_simple_order_v1_order_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListCustomerOrdersResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListCustomerOrdersResponse) ProtoMessage() {}
+
+func (x *ListCustomerOrdersResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_simple_order_v1_order_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListCustomerOrdersResponse.ProtoReflect.Descriptor instead.
+func (*ListCustomerOrdersResponse) Descriptor() ([]byte, []int) {
+	return file_simple_order_v1_order_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ListCustomerOrdersResponse) GetOrders() []*OrderSummary {
+	if x != nil {
+		return x.Orders
+	}
+	return nil
+}
+
+type GetOrderTimelineRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	OrderId string                 `protobuf:"bytes,1,opt,name=order_id,json=orderId,proto3" json:"order_id,omitempty"`
+	// 归属校验：订单不属于该客户时返回空列表（与 NOT_FOUND 不区分，避免枚举他人订单）
+	CustomerId    string `protobuf:"bytes,2,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetOrderTimelineRequest) Reset() {
+	*x = GetOrderTimelineRequest{}
+	mi := &file_simple_order_v1_order_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetOrderTimelineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetOrderTimelineRequest) ProtoMessage() {}
+
+func (x *GetOrderTimelineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_simple_order_v1_order_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetOrderTimelineRequest.ProtoReflect.Descriptor instead.
+func (*GetOrderTimelineRequest) Descriptor() ([]byte, []int) {
+	return file_simple_order_v1_order_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GetOrderTimelineRequest) GetOrderId() string {
+	if x != nil {
+		return x.OrderId
+	}
+	return ""
+}
+
+func (x *GetOrderTimelineRequest) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
+}
+
+type StatusChange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FromStatus    string                 `protobuf:"bytes,1,opt,name=from_status,json=fromStatus,proto3" json:"from_status,omitempty"` // 第一条（created）为空串
+	ToStatus      string                 `protobuf:"bytes,2,opt,name=to_status,json=toStatus,proto3" json:"to_status,omitempty"`
+	ChangedAt     string                 `protobuf:"bytes,3,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"` // RFC 3339
+	ChangedBy     string                 `protobuf:"bytes,4,opt,name=changed_by,json=changedBy,proto3" json:"changed_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusChange) Reset() {
+	*x = StatusChange{}
+	mi := &file_simple_order_v1_order_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusChange) ProtoMessage() {}
+
+func (x *StatusChange) ProtoReflect() protoreflect.Message {
+	mi := &file_simple_order_v1_order_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusChange.ProtoReflect.Descriptor instead.
+func (*StatusChange) Descriptor() ([]byte, []int) {
+	return file_simple_order_v1_order_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *StatusChange) GetFromStatus() string {
+	if x != nil {
+		return x.FromStatus
+	}
+	return ""
+}
+
+func (x *StatusChange) GetToStatus() string {
+	if x != nil {
+		return x.ToStatus
+	}
+	return ""
+}
+
+func (x *StatusChange) GetChangedAt() string {
+	if x != nil {
+		return x.ChangedAt
+	}
+	return ""
+}
+
+func (x *StatusChange) GetChangedBy() string {
+	if x != nil {
+		return x.ChangedBy
+	}
+	return ""
+}
+
+type GetOrderTimelineResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Changes       []*StatusChange        `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"` // changed_at 升序
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetOrderTimelineResponse) Reset() {
+	*x = GetOrderTimelineResponse{}
+	mi := &file_simple_order_v1_order_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetOrderTimelineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetOrderTimelineResponse) ProtoMessage() {}
+
+func (x *GetOrderTimelineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_simple_order_v1_order_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetOrderTimelineResponse.ProtoReflect.Descriptor instead.
+func (*GetOrderTimelineResponse) Descriptor() ([]byte, []int) {
+	return file_simple_order_v1_order_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *GetOrderTimelineResponse) GetChanges() []*StatusChange {
+	if x != nil {
+		return x.Changes
+	}
+	return nil
+}
+
 var File_simple_order_v1_order_proto protoreflect.FileDescriptor
 
 const file_simple_order_v1_order_proto_rawDesc = "" +
@@ -497,11 +834,42 @@ const file_simple_order_v1_order_proto_rawDesc = "" +
 	"\x0fGetOrderRequest\x12\x19\n" +
 	"\border_id\x18\x01 \x01(\tR\aorderId\"@\n" +
 	"\x10GetOrderResponse\x12,\n" +
-	"\x05order\x18\x01 \x01(\v2\x16.simple.order.v1.OrderR\x05order2\xb6\x01\n" +
+	"\x05order\x18\x01 \x01(\v2\x16.simple.order.v1.OrderR\x05order\"R\n" +
+	"\x19ListCustomerOrdersRequest\x12\x1f\n" +
+	"\vcustomer_id\x18\x01 \x01(\tR\n" +
+	"customerId\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\"\xa0\x01\n" +
+	"\fOrderSummary\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x16\n" +
+	"\x06status\x18\x02 \x01(\tR\x06status\x12\x1f\n" +
+	"\vtotal_cents\x18\x03 \x01(\x03R\n" +
+	"totalCents\x12\x1d\n" +
+	"\n" +
+	"item_count\x18\x04 \x01(\x05R\titemCount\x12\x1d\n" +
+	"\n" +
+	"created_at\x18\x05 \x01(\tR\tcreatedAt\"S\n" +
+	"\x1aListCustomerOrdersResponse\x125\n" +
+	"\x06orders\x18\x01 \x03(\v2\x1d.simple.order.v1.OrderSummaryR\x06orders\"U\n" +
+	"\x17GetOrderTimelineRequest\x12\x19\n" +
+	"\border_id\x18\x01 \x01(\tR\aorderId\x12\x1f\n" +
+	"\vcustomer_id\x18\x02 \x01(\tR\n" +
+	"customerId\"\x8a\x01\n" +
+	"\fStatusChange\x12\x1f\n" +
+	"\vfrom_status\x18\x01 \x01(\tR\n" +
+	"fromStatus\x12\x1b\n" +
+	"\tto_status\x18\x02 \x01(\tR\btoStatus\x12\x1d\n" +
+	"\n" +
+	"changed_at\x18\x03 \x01(\tR\tchangedAt\x12\x1d\n" +
+	"\n" +
+	"changed_by\x18\x04 \x01(\tR\tchangedBy\"S\n" +
+	"\x18GetOrderTimelineResponse\x127\n" +
+	"\achanges\x18\x01 \x03(\v2\x1d.simple.order.v1.StatusChangeR\achanges2\x8e\x03\n" +
 	"\fOrderService\x12U\n" +
 	"\n" +
 	"PlaceOrder\x12\".simple.order.v1.PlaceOrderRequest\x1a#.simple.order.v1.PlaceOrderResponse\x12O\n" +
-	"\bGetOrder\x12 .simple.order.v1.GetOrderRequest\x1a!.simple.order.v1.GetOrderResponseB#Z!simple/contracts/order/v1;orderv1b\x06proto3"
+	"\bGetOrder\x12 .simple.order.v1.GetOrderRequest\x1a!.simple.order.v1.GetOrderResponse\x12m\n" +
+	"\x12ListCustomerOrders\x12*.simple.order.v1.ListCustomerOrdersRequest\x1a+.simple.order.v1.ListCustomerOrdersResponse\x12g\n" +
+	"\x10GetOrderTimeline\x12(.simple.order.v1.GetOrderTimelineRequest\x1a).simple.order.v1.GetOrderTimelineResponseB#Z!simple/contracts/order/v1;orderv1b\x06proto3"
 
 var (
 	file_simple_order_v1_order_proto_rawDescOnce sync.Once
@@ -515,30 +883,42 @@ func file_simple_order_v1_order_proto_rawDescGZIP() []byte {
 	return file_simple_order_v1_order_proto_rawDescData
 }
 
-var file_simple_order_v1_order_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_simple_order_v1_order_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_simple_order_v1_order_proto_goTypes = []any{
-	(*OrderItemInput)(nil),     // 0: simple.order.v1.OrderItemInput
-	(*PlaceOrderRequest)(nil),  // 1: simple.order.v1.PlaceOrderRequest
-	(*OrderItem)(nil),          // 2: simple.order.v1.OrderItem
-	(*Order)(nil),              // 3: simple.order.v1.Order
-	(*PlaceOrderResponse)(nil), // 4: simple.order.v1.PlaceOrderResponse
-	(*GetOrderRequest)(nil),    // 5: simple.order.v1.GetOrderRequest
-	(*GetOrderResponse)(nil),   // 6: simple.order.v1.GetOrderResponse
+	(*OrderItemInput)(nil),             // 0: simple.order.v1.OrderItemInput
+	(*PlaceOrderRequest)(nil),          // 1: simple.order.v1.PlaceOrderRequest
+	(*OrderItem)(nil),                  // 2: simple.order.v1.OrderItem
+	(*Order)(nil),                      // 3: simple.order.v1.Order
+	(*PlaceOrderResponse)(nil),         // 4: simple.order.v1.PlaceOrderResponse
+	(*GetOrderRequest)(nil),            // 5: simple.order.v1.GetOrderRequest
+	(*GetOrderResponse)(nil),           // 6: simple.order.v1.GetOrderResponse
+	(*ListCustomerOrdersRequest)(nil),  // 7: simple.order.v1.ListCustomerOrdersRequest
+	(*OrderSummary)(nil),               // 8: simple.order.v1.OrderSummary
+	(*ListCustomerOrdersResponse)(nil), // 9: simple.order.v1.ListCustomerOrdersResponse
+	(*GetOrderTimelineRequest)(nil),    // 10: simple.order.v1.GetOrderTimelineRequest
+	(*StatusChange)(nil),               // 11: simple.order.v1.StatusChange
+	(*GetOrderTimelineResponse)(nil),   // 12: simple.order.v1.GetOrderTimelineResponse
 }
 var file_simple_order_v1_order_proto_depIdxs = []int32{
-	0, // 0: simple.order.v1.PlaceOrderRequest.items:type_name -> simple.order.v1.OrderItemInput
-	2, // 1: simple.order.v1.Order.items:type_name -> simple.order.v1.OrderItem
-	3, // 2: simple.order.v1.PlaceOrderResponse.order:type_name -> simple.order.v1.Order
-	3, // 3: simple.order.v1.GetOrderResponse.order:type_name -> simple.order.v1.Order
-	1, // 4: simple.order.v1.OrderService.PlaceOrder:input_type -> simple.order.v1.PlaceOrderRequest
-	5, // 5: simple.order.v1.OrderService.GetOrder:input_type -> simple.order.v1.GetOrderRequest
-	4, // 6: simple.order.v1.OrderService.PlaceOrder:output_type -> simple.order.v1.PlaceOrderResponse
-	6, // 7: simple.order.v1.OrderService.GetOrder:output_type -> simple.order.v1.GetOrderResponse
-	6, // [6:8] is the sub-list for method output_type
-	4, // [4:6] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	0,  // 0: simple.order.v1.PlaceOrderRequest.items:type_name -> simple.order.v1.OrderItemInput
+	2,  // 1: simple.order.v1.Order.items:type_name -> simple.order.v1.OrderItem
+	3,  // 2: simple.order.v1.PlaceOrderResponse.order:type_name -> simple.order.v1.Order
+	3,  // 3: simple.order.v1.GetOrderResponse.order:type_name -> simple.order.v1.Order
+	8,  // 4: simple.order.v1.ListCustomerOrdersResponse.orders:type_name -> simple.order.v1.OrderSummary
+	11, // 5: simple.order.v1.GetOrderTimelineResponse.changes:type_name -> simple.order.v1.StatusChange
+	1,  // 6: simple.order.v1.OrderService.PlaceOrder:input_type -> simple.order.v1.PlaceOrderRequest
+	5,  // 7: simple.order.v1.OrderService.GetOrder:input_type -> simple.order.v1.GetOrderRequest
+	7,  // 8: simple.order.v1.OrderService.ListCustomerOrders:input_type -> simple.order.v1.ListCustomerOrdersRequest
+	10, // 9: simple.order.v1.OrderService.GetOrderTimeline:input_type -> simple.order.v1.GetOrderTimelineRequest
+	4,  // 10: simple.order.v1.OrderService.PlaceOrder:output_type -> simple.order.v1.PlaceOrderResponse
+	6,  // 11: simple.order.v1.OrderService.GetOrder:output_type -> simple.order.v1.GetOrderResponse
+	9,  // 12: simple.order.v1.OrderService.ListCustomerOrders:output_type -> simple.order.v1.ListCustomerOrdersResponse
+	12, // 13: simple.order.v1.OrderService.GetOrderTimeline:output_type -> simple.order.v1.GetOrderTimelineResponse
+	10, // [10:14] is the sub-list for method output_type
+	6,  // [6:10] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_simple_order_v1_order_proto_init() }
@@ -552,7 +932,7 @@ func file_simple_order_v1_order_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_simple_order_v1_order_proto_rawDesc), len(file_simple_order_v1_order_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

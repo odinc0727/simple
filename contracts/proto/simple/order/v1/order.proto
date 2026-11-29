@@ -1,7 +1,7 @@
 // =============================================================================
 // simple.order.v1 —— 订单服务契约
 // 实现方：services/order（Go）
-// 调用方：services/bff（Node.js GraphQL BFF）、k6 压测（也可走 HTTP/JSON 端点）
+// 调用方：services/bff（Node.js GraphQL BFF：下单、订单详情、我的订单、状态时间线）、k6 压测（也可走 HTTP/JSON 端点）
 // 文档：proto3 https://protobuf.dev/programming-guides/proto3/  ·  Go 服务端 https://grpc.io/docs/languages/go/
 //       契约演进规则（只增字段、不复用编号） https://protobuf.dev/programming-guides/proto3/#updating
 // =============================================================================
@@ -55,7 +55,46 @@ message GetOrderResponse {
   Order order = 1;
 }
 
+// ---- 客户读路径（BFF 用；替代 BFF 直接读 order_svc 表与 RLS，见 docs/architecture.md） ----
+
+message ListCustomerOrdersRequest {
+  string customer_id = 1;
+  int32 limit = 2;              // 1..50，<=0 时取 20
+}
+
+message OrderSummary {
+  string order_id = 1;
+  string status = 2;
+  int64 total_cents = 3;
+  int32 item_count = 4;         // 明细件数之和
+  string created_at = 5;        // RFC 3339
+}
+
+message ListCustomerOrdersResponse {
+  repeated OrderSummary orders = 1;  // created_at 降序
+}
+
+message GetOrderTimelineRequest {
+  string order_id = 1;
+  // 归属校验：订单不属于该客户时返回空列表（与 NOT_FOUND 不区分，避免枚举他人订单）
+  string customer_id = 2;
+}
+
+message StatusChange {
+  string from_status = 1;       // 第一条（created）为空串
+  string to_status = 2;
+  string changed_at = 3;        // RFC 3339
+  string changed_by = 4;
+}
+
+message GetOrderTimelineResponse {
+  repeated StatusChange changes = 1;  // changed_at 升序
+}
+
 service OrderService {
   rpc PlaceOrder(PlaceOrderRequest) returns (PlaceOrderResponse);
+  // 内部接口：不做客户隔离，调用方（BFF）负责校验 customer_id
   rpc GetOrder(GetOrderRequest) returns (GetOrderResponse);
+  rpc ListCustomerOrders(ListCustomerOrdersRequest) returns (ListCustomerOrdersResponse);
+  rpc GetOrderTimeline(GetOrderTimelineRequest) returns (GetOrderTimelineResponse);
 }
