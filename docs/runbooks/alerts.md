@@ -220,7 +220,7 @@ Deployment 被缩容到 0（服务已停止）。确认是否计划内；恢复�
 ### HpaMaxedOut
 HPA 的当前副本数等于 `maxReplicas` 已持续 15 分钟：CPU 仍高于目标（80% request），自动扩容已经到顶。
 `kubectl -n <ns> describe hpa <name>` 看当前利用率与事件；先确认是不是异常流量（APISIX 限流指标、GatewayIngress5xxRate），
-再决定提高 `maxReplicas`（deploy/k8s/base/infra/hpa.yaml、deploy/k8s/gateway/hpa.yaml、入口网关在 ingress.yaml 的 parametersRef）或加节点。
+再决定提高 `maxReplicas`（services/<name>/deploy/scaling.yaml、deploy/k8s/gateway/hpa.yaml、入口网关在 ingress.yaml 的 parametersRef）或加节点。
 
 ### HpaMetricsUnavailable
 HPA 的 `ScalingActive` 条件为 False（典型原因：metrics-server 不可用、容器没有 CPU request、Pod 刚启动还没有指标）。

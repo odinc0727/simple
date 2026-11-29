@@ -1,0 +1,13 @@
+# recommendation 的网格内路由（GAMMA HTTPRoute：超时 / 重试）。字段到 Envoy 的映射、与原 VirtualService 的差异见
+#   deploy/k8s/CONVENTIONS.md「HTTPRoute」。
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: recommendation, namespace: simple }
+spec:
+  parentRefs: [{ group: "", kind: Service, name: recommendation }]
+  rules:
+    - name: default
+      backendRefs: [{ name: recommendation, port: 8004 }]
+      timeouts: { request: 200ms, backendRequest: 200ms }   # 原 VS perTryTimeout 100ms，见文件头说明
+      retry: { attempts: 2 }

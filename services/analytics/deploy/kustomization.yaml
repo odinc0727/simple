@@ -1,0 +1,10 @@
+# =============================================================================
+# analytics 的 Kubernetes 清单（服务自有）
+#   不在 deploy/k8s/base 里直接引用：analytics 依赖 Kafka，由 Component deploy/k8s/components/kafka-analytics 引入
+#   （只有装了 Strimzi Kafka 的 overlay 才启用，见该文件头）。单独渲染：kustomize build services/analytics/deploy
+#   不配 HPA 的原因见 deploy/k8s/CONVENTIONS.md「HPA」。
+# =============================================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - analytics.yaml

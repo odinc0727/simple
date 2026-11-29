@@ -3,10 +3,18 @@
 # 文档：PeerAuthentication https://istio.io/latest/docs/reference/config/security/peer_authentication/
 #       DestinationRule    https://istio.io/latest/docs/reference/config/networking/destination-rule/
 #       HTTPRoute（GAMMA） https://gateway-api.sigs.k8s.io/docs/mesh/mesh-overview/ ，https://istio.io/latest/docs/tasks/traffic-management/ingress/gateway-api/#mesh-traffic
-# 原 VirtualService 已由 http-routes.yaml 取代（不要同时为同一 Service 配置两套路由）。
+# 原 VirtualService 已由各服务的 HTTPRoute 取代（不要同时为同一 Service 配置两套路由）。
+# 各服务的 DestinationRule / HTTPRoute 在 services/<name>/deploy/mesh（服务自有），这里只放全局 mTLS 并引用它们；
+#   通用说明（连接池、异常检测、HTTPRoute 字段到 Envoy 的映射与实测）见 deploy/k8s/CONVENTIONS.md
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - peer-authentication.yaml
-  - destination-rules.yaml
-  - http-routes.yaml
+  - ../../../services/order/deploy/mesh
+  - ../../../services/inventory/deploy/mesh
+  - ../../../services/pricing/deploy/mesh
+  - ../../../services/risk/deploy/mesh
+  - ../../../services/recommendation/deploy/mesh
+  - ../../../services/bff/deploy/mesh
+  - ../../../services/payment-adapter/deploy/mesh
+  - ../../../services/promotion/deploy/mesh

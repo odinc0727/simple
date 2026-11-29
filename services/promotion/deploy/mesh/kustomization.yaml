@@ -1,0 +1,5 @@
+# promotion 的网格策略（服务自有；平台层 deploy/k8s/mesh 引用本目录，需先安装 Istio 与 Gateway API CRD）
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - destination-rule.yaml

@@ -1,0 +1,21 @@
+# risk 的扩缩容 / 中断预算。通用取值理由（ContainerResource、80% 利用率、缩容窗口、为什么不写 replicas、
+#   哪些工作负载有 PDB）见 deploy/k8s/CONVENTIONS.md「HPA」「PDB」。
+---
+# risk：下单风控评分
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: risk
+  labels: { app: risk }
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: risk }
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: ContainerResource
+      containerResource:
+        name: cpu
+        container: risk
+        target: { type: Utilization, averageUtilization: 80 }
+  behavior:
+    scaleDown: { stabilizationWindowSeconds: 180 }

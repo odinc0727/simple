@@ -1,0 +1,27 @@
+# pricing 的 DestinationRule（连接池 / 异常检测 / 负载均衡）。通用说明见 deploy/k8s/CONVENTIONS.md「DestinationRule」。
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: pricing
+  namespace: simple
+spec:
+  host: pricing.simple.svc.cluster.local
+  trafficPolicy:
+    loadBalancer:
+      simple: LEAST_REQUEST
+    # 连接池 = 舱壁 / 并发上限：超出后快速失败（503 UO / gRPC UNAVAILABLE），保护下游
+    connectionPool:
+      tcp:
+        maxConnections: 100
+        connectTimeout: 1s
+      http:
+        http2MaxRequests: 500
+        maxRequestsPerConnection: 0
+        maxRetries: 3
+    # 异常检测（被动健康检查 / 熔断）：连续错误的实例被逐出负载均衡池一段时间
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

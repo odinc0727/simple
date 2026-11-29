@@ -2,6 +2,8 @@
 # 基础清单（Kustomize 5.8）：https://kubectl.docs.kubernetes.io/references/kustomize/
 # 构建（configMapGenerator 引用了 deploy/compose 下的共享配置，需放开加载限制）：
 #   kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind
+# 服务自有的清单（Deployment / Service / HPA / PDB）在 services/<name>/deploy，这里以目录方式引用；
+#   本目录只放数据层与平台进程（infra/）。约定见 deploy/k8s/CONVENTIONS.md
 # =============================================================================
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -15,20 +17,18 @@ resources:
   - infra/rabbitmq.yaml
   - infra/redis.yaml
   - infra/postgres-exporter.yaml
-  - infra/pdb.yaml
   - infra/postgres-backup.yaml
-  - infra/hpa.yaml
   - infra/maintenance.yaml
-  - apps/promotion.yaml
-  - apps/pricing.yaml
-  - apps/risk.yaml
-  - apps/recommendation.yaml
-  - apps/inventory.yaml
-  - apps/order.yaml
-  - apps/notification.yaml
-  - apps/payment-adapter.yaml
-  - apps/bff.yaml
-  - apps/web.yaml
+  - ../../../services/promotion/deploy
+  - ../../../services/pricing/deploy
+  - ../../../services/risk/deploy
+  - ../../../services/recommendation/deploy
+  - ../../../services/inventory/deploy
+  - ../../../services/order/deploy
+  - ../../../services/notification/deploy
+  - ../../../services/payment-adapter/deploy
+  - ../../../services/bff/deploy
+  - ../../../services/web/deploy
 configMapGenerator:
   - name: redis-scripts
     files:

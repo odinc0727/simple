@@ -12,13 +12,14 @@
 | `kind/cluster.yaml` | 1 控制面 + 3 worker；kube-proxy **nftables** 模式；端口映射 18080→入口网关(NodePort 30080)、19090→Prometheus(30090)、13000→Grafana(30300) | https://kind.sigs.k8s.io/docs/user/configuration/ |
 | `istio/istio-operator.yaml` | istioctl 安装：minimal（仅 istiod）、JSON 访问日志、指标合并、原生 sidecar、**原生 nftables**、proxyStatsMatcher | https://istio.io/latest/docs/setup/install/istioctl/ |
 | `prometheus/values.yaml` | prometheus-community/prometheus chart 值（按注解抓取 + 抓取 Istio 合并指标） | https://github.com/prometheus-community/helm-charts/tree/main/charts/prometheus |
-| `base/` | 命名空间（`simple` 开启 sidecar 注入）、CloudNativePG `Cluster`（3 实例）、`RabbitmqCluster`（3 节点）、Redis Cluster（6 Pod StatefulSet）、postgres-exporter、每日备份 CronJob、迁移 Job、10 个应用 | https://kubectl.docs.kubernetes.io/references/kustomize/ |
-| `mesh/` | PeerAuthentication（STRICT mTLS）、DestinationRule（连接池 + 异常检测，保留在 Istio 资源里）、`http-routes.yaml`（GAMMA HTTPRoute：超时 + 重试，取代原 VirtualService） | https://gateway-api.sigs.k8s.io/docs/mesh/mesh-overview/ ，https://istio.io/latest/docs/reference/config/networking/ |
+| `base/` | 命名空间（`simple` 开启 sidecar 注入）、CloudNativePG `Cluster`（3 实例）、`RabbitmqCluster`（3 节点）、Redis Cluster（6 Pod StatefulSet）、postgres-exporter、每日备份 CronJob、迁移 Job、平台维护进程 maintenance；以目录方式引用 10 个服务自有的 `services/<name>/deploy`（Deployment / Service / HPA / PDB） | https://kubectl.docs.kubernetes.io/references/kustomize/ |
+| `mesh/` | PeerAuthentication（STRICT mTLS）；引用各服务自有的 `services/<name>/deploy/mesh`：DestinationRule（连接池 + 异常检测，保留在 Istio 资源里）、`http-route.yaml`（GAMMA HTTPRoute：超时 + 重试，取代原 VirtualService） | https://gateway-api.sigs.k8s.io/docs/mesh/mesh-overview/ ，https://istio.io/latest/docs/reference/config/networking/ |
 | `gateway/` | `ingress.yaml`：Gateway API 入口（Gateway `simple-ingress` + HTTPRoute `apisix`，Istio 自动部署 2 副本入口网关 + PDB，NodePort 30080）；APISIX 3.21 standalone（2 副本 + PDB，ClusterIP，仅接收网格 mTLS；YAML 配置，无 etcd）：limit-req / limit-count / limit-conn / api-breaker / prometheus / request-id / **opentelemetry**；压测专用路由 `graphql-loadtest`（key-auth 消费者 `loadtest`，按消费者计数） | https://apisix.apache.org/docs/apisix/deployment-modes/#standalone |
 | `observability/` | 命名空间 `observability`（不注入 sidecar）：OTel Collector DaemonSet（OTLP + 采集 `/var/log/pods`）、Tempo、Loki、Grafana（预置数据源与“simple 总览”看板，复用 compose 配置） | https://opentelemetry.io/docs/collector/ |
 | `kafka/` | 命名空间 `kafka`（不注入 sidecar）：Strimzi 管理的 Kafka 4.3.2（KRaft，单个 broker+controller 节点池，5Gi PVC）、Kafka Exporter（消费组 lag）、KafkaTopic `simple.order-events`（6 分区）；`strimzi-values.yaml` 为 Operator 的 Helm 值 | https://strimzi.io/docs/operators/latest/deploying |
-| `components/kafka-analytics/` | Kustomize Component：analytics Deployment（Kafka 消费者，进网格）+ 给 order 加 `KAFKA_BROKERS` 打开 Kafka relay | https://kubectl.docs.kubernetes.io/guides/config_management/components/ |
+| `components/kafka-analytics/` | Kustomize Component：引用 `services/analytics/deploy`（Kafka 消费者，进网格）+ 给 order 加 `KAFKA_BROKERS` 打开 Kafka relay | https://kubectl.docs.kubernetes.io/guides/config_management/components/ |
 | `e2e/loadtest/` | 集群内 k6 Job（不注入 sidecar），经入口网关 → APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
+| [`CONVENTIONS.md`](CONVENTIONS.md) | 服务清单与平台层的分工；HPA / PDB / DestinationRule / HTTPRoute 的通用取值理由 | |
 | `overlays/kind/` | 汇总 base / mesh（含 Gateway API 路由）/ gateway（含入口 Gateway）/ observability / kafka + kafka-analytics 组件，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
 | `demos/` | 故障演练清单：`pricing-faulty.yaml`（异常检测）、`pricing-slow.yaml`（超时）、`promotion-dead.yaml`（TCP consecutiveGatewayErrors）、`recommendation-tight-pool.yaml`（连接池溢出） | |
 
@@ -269,7 +270,7 @@ kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
 | bff 4000 | 10s / 10s | 1 | timeout 10s，n=1，perTry 10s |
 
 - **能平移**：路由总超时、重试次数、单次尝试超时（`backendRequest`）、按"后端未处理"的条件重试。
-- **不能平移（已写在 `mesh/http-routes.yaml` 头部）**：原 pricing / recommendation 的 `retryOn: reset`。Envoy 把"单次尝试超时"算作 reset，
+- **不能平移（已写在 [CONVENTIONS.md「HTTPRoute」](CONVENTIONS.md#httproute)）**：原 pricing / recommendation 的 `retryOn: reset`。Envoy 把"单次尝试超时"算作 reset，
   所以原配置是"150ms 没回就换实例再试一次"。Gateway API 的 retry 条件里没有 reset：第一版照搬 `backendRequest: 150ms`，实测慢 pricing 时
   访问日志 `UT`、耗时 ≈150ms、`upstream_rq_retry` 不增长——总预算被砍半。因此这两条路由把 `backendRequest` 设成与 `request` 相同
   （重测：`UT`、301ms），放弃"超时换实例重试"（只读调用，应用侧有重试与降级）。

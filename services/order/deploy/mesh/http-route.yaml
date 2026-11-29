@@ -1,0 +1,25 @@
+# order 的网格内路由（GAMMA HTTPRoute：超时 / 重试）。字段到 Envoy 的映射、与原 VirtualService 的差异见
+#   deploy/k8s/CONVENTIONS.md「HTTPRoute」。
+---
+# order：PlaceOrder 携带幂等键，GetOrder 只读：可对"未被处理"的失败重试
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: order-grpc, namespace: simple }
+spec:
+  parentRefs: [{ group: "", kind: Service, name: order, port: 9090 }]
+  rules:
+    - name: default
+      backendRefs: [{ name: order, port: 9090 }]
+      timeouts: { request: 3s, backendRequest: 1500ms }
+      retry: { attempts: 2 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: order-http, namespace: simple }
+spec:
+  parentRefs: [{ group: "", kind: Service, name: order, port: 8080 }]
+  rules:
+    - name: default
+      backendRefs: [{ name: order, port: 8080 }]
+      timeouts: { request: 3s, backendRequest: 1500ms }
+      retry: { attempts: 2 }

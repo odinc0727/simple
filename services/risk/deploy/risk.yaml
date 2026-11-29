@@ -1,0 +1,58 @@
+# risk：Deployment + Service。镜像在本地构建后用 kind load 导入（见 scripts/k8s-up.sh）
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: risk
+  labels: { app: risk }
+spec:
+  # 不写 replicas：副本数由 HPA 管理（同目录 scaling.yaml）
+  selector: { matchLabels: { app: risk } }
+  template:
+    metadata:
+      labels: { app: risk, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8003"
+        prometheus.io/path: "/brpc_metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: risk
+          image: simple/risk:dev
+          imagePullPolicy: IfNotPresent
+          args: ["--port=8003"]
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-http-env }
+          ports:
+            - { name: grpc, containerPort: 8003 }
+          securityContext:
+            capabilities: { add: [SYS_PTRACE] }   # 线程转储（eu-stack / gdb / py-spy）
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          # 探针：startup 兜住慢启动；liveness 只看进程；readiness 看依赖（摘流量而不重启）
+          #   https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+          startupProbe:
+            httpGet: { path: /health, port: 8003 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: 8003 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health, port: 8003 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: risk
+  labels: { app: risk }
+spec:
+  selector: { app: risk }
+  ports:
+    - { name: grpc, port: 8003, targetPort: 8003, appProtocol: grpc }

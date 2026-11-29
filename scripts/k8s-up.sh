@@ -69,7 +69,7 @@ for img in "${images[@]}"; do
 done
 
 echo "==> 4/9 安装 Gateway API CRD（v1.7.0，standard 通道）"
-# 入口（deploy/k8s/gateway/ingress.yaml：Gateway + HTTPRoute）与网格路由（deploy/k8s/mesh/http-routes.yaml：GAMMA HTTPRoute）
+# 入口（deploy/k8s/gateway/ingress.yaml：Gateway + HTTPRoute）与网格路由（services/<name>/deploy/mesh/http-route.yaml：GAMMA HTTPRoute）
 #   都用 Gateway API，实现方是 Istio（istiod 默认开启 PILOT_ENABLE_GATEWAY_API，并自动创建 GatewayClass istio）。
 #   standard 通道即可：本项目用到的 HTTPRoute timeouts / retry 在 v1.7.0 都已进入 standard（retry 于 v1.7.0 毕业，GEP-1731）。
 #   --server-side：v1.6 起 CRD 超过 client-side apply 的 last-applied 注解大小上限。

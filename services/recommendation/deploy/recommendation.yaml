@@ -1,0 +1,67 @@
+# recommendation：Deployment + Service。镜像在本地构建后用 kind load 导入（见 scripts/k8s-up.sh）
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recommendation
+  labels: { app: recommendation }
+spec:
+  # 不写 replicas：副本数由 HPA 管理（同目录 scaling.yaml）
+  selector: { matchLabels: { app: recommendation } }
+  template:
+    metadata:
+      labels: { app: recommendation, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8004"
+        prometheus.io/path: "/brpc_metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: recommendation
+          image: simple/recommendation:dev
+          imagePullPolicy: IfNotPresent
+          args: ["--port=8004", "--pg_pool_size=4"]
+          # OpenTelemetry 配置（base 默认关闭；overlays/kind 打开并指向集群内 Collector）
+          envFrom:
+            - configMapRef: { name: otel-http-env }
+          env:
+            # 密码来自 Secret simple-secrets（scripts/k8s-secrets.sh 从 .env 创建）；$(VAR) 引用前面已定义的环境变量
+            #   https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_RECOMMENDATION_SVC } }
+            # 只读查询（pgvector 相似商品）走 CNPG 的只读副本 Service postgres-ro，减轻主库负载；副本全部不可用时
+            #   连接失败，bff 把 similar 降级为空列表（bff_degraded_total{reason="recommendation_unavailable"}）
+            - name: DATABASE_URL
+              value: "postgresql://recommendation_svc:$(DB_PASSWORD)@postgres-ro:5432/simple?application_name=recommendation"
+          ports:
+            - { name: grpc, containerPort: 8004 }
+          securityContext:
+            capabilities: { add: [SYS_PTRACE] }   # 线程转储（eu-stack / gdb / py-spy）
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          # 探针：startup 兜住慢启动；liveness 只看进程；readiness 看依赖（摘流量而不重启）
+          #   https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+          startupProbe:
+            httpGet: { path: /health, port: 8004 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health, port: 8004 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health, port: 8004 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: recommendation
+  labels: { app: recommendation }
+spec:
+  selector: { app: recommendation }
+  ports:
+    - { name: grpc, port: 8004, targetPort: 8004, appProtocol: grpc }
