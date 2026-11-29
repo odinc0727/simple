@@ -62,7 +62,7 @@ kind delete cluster --name simple         # 清理
 
 实测：
 ```bash
-GRAPHQL_URL=http://localhost:18080/graphql e2e/smoke-graphql.sh   # → GRAPHQL SMOKE OK（下单→支付→paid、RLS、风控拒单、taskStatus）
+GRAPHQL_URL=http://localhost:18080/graphql e2e/smoke-graphql.sh   # → GRAPHQL SMOKE OK（下单→支付→paid、客户隔离、风控拒单、taskStatus）
 WEB_URL=http://localhost:18080 npm --prefix services/web run e2e        # → E2E OK（无头 Chrome 走 APISIX）
 ```
 Prometheus 活动目标全部 `up`：apisix、bff、inventory、notification、order、payment-adapter、postgres、pricing×2、promotion、

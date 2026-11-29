@@ -57,7 +57,7 @@
 | 调用方 → 被调方 | 协议 | 同步/异步 | 说明 |
 |---|---|---|---|
 | web → APISIX → bff | HTTP/1.1 + GraphQL | 同步 | APISIX 做限流、鉴权、超时 |
-| bff → order / inventory / recommendation | gRPC | 同步 | 超时 + deadline 透传 |
+| bff → order / inventory / recommendation | gRPC | 同步 | 超时 + deadline 透传；订单列表 / 时间线、可售量都经 owner 服务的 gRPC，不直连其他服务的表 |
 | order → inventory | gRPC | 同步 | `Reserve` 预占，必须立即知道结果 |
 | order → pricing | gRPC（bRPC 服务端的 h2:grpc 协议） | 同步 | 证明 Go gRPC 客户端可直接调用 bRPC 服务 |
 | pricing → promotion | bRPC baidu_std | 同步 | C++ 之间走 bRPC 原生协议；失败则降级为“无优惠” |
@@ -67,11 +67,12 @@
 
 原则：**下单当下必须拿到结果的（价格、库存）走同步；状态传播与副作用走 MQ**。
 
-接口契约集中放在 `proto/`，各语言从同一份 `.proto` 生成代码。
+接口契约集中放在 `contracts/proto/`，各语言从同一份 `.proto` 生成代码；异步事件负载在 `contracts/events/`（JSON Schema）。
 
 ## 4. 数据库设计（PostgreSQL 19）
 
-每个服务一个 schema、一个登录角色（最小权限），同一个实例便于本地演示；生产可拆实例。
+每个服务一个 schema、一个登录角色（最小权限），同一个实例便于本地演示；生产可拆实例。服务只访问自己的 schema 与平台 schema（catalog / ops），
+迁移按 owner 独立管理，规则与检查见 [docs/architecture.md#数据归属](architecture.md#数据归属)。
 
 | 特性 | 用在哪里 |
 |---|---|
@@ -82,9 +83,9 @@
 | **存储过程 / 函数** | `order_svc.place_order(...)` 一个事务内写订单、明细、outbox；`inventory_svc.reserve_stock(...)`、`release_expired_reservations()` |
 | **向量（pgvector）** | `catalog.products.embedding vector(8)` + HNSW 索引，`catalog.similar_products()` |
 | **坐标与距离（PostGIS）** | 仓库/收货地址 `geography(Point,4326)`，`inventory_svc.nearest_warehouses()` 用 `<->` KNN + `ST_Distance` |
-| **视图 / 物化视图** | `ops.v_outbox_status`、`ops.v_inbox_status`（任务状态）；`order_svc.v_order_summary`；`report.mv_daily_sales` 物化视图 |
-| **分区** | `order_svc.order_status_history` 按月 RANGE 分区；`ops.outbox_published_archive` 按月分区归档 |
-| **权限控制** | 角色：`app_owner`(迁移) / `order_svc` / `inventory_svc` / `pricing_svc` / `notification_svc` / `bff_reader` / `analyst_ro`；`GRANT` 到列/函数粒度；`orders` 开启 **RLS**，`bff_reader` 只能看到 `app.customer_id` 对应的订单 |
+| **视图 / 物化视图** | `ops.v_outbox_status`、`ops.v_inbox_status`（任务状态，按注册表动态汇总各服务 outbox / inbox）；`order_svc.v_order_summary`；`inventory_svc.v_stock_levels`（`report.mv_daily_sales` 物化视图无人使用，0028 已删除） |
+| **分区** | `order_svc.order_status_history` 按月 RANGE 分区；`order_svc.outbox_archive` / `payment_svc.outbox_archive` 按月分区归档（平台维护进程按 `ops.partition_registry` 建 / 删分区） |
+| **权限控制** | 角色：`app_owner`(迁移) / `order_svc` / `inventory_svc` / `pricing_svc` / `notification_svc` / `bff_reader` / `analyst_ro`；`GRANT` 到列/函数粒度；`orders` 开启 **RLS**（`order_svc` 按 `app.customer_id` 隔离；BFF 已不再直连订单表，改走 order gRPC） |
 
 ### 4.1 本地消息表（Outbox）与最终一致性
 1. 业务写入与 `order_svc.outbox` 插入在**同一事务**（由存储过程 `place_order` 保证）。
@@ -124,33 +125,8 @@
 
 ## 8. 目录结构
 
-```
-simple/
-├── docs/            PLAN.md、VERSIONS.md、架构与运维文档、runbooks/
-├── proto/           所有 .proto 契约（gRPC / bRPC 共用）
-├── contracts/gen/go/          由 proto 生成的 Go 代码（scripts/gen-proto.sh）
-├── platform/go/ Go 服务共用：日志、DB、AMQP、Kafka、Redis、追踪、运维 HTTP、优雅停机
-├── platform/cpp/        C++ bRPC 服务共用的 OpenTelemetry 封装（cmake/ 下是共用的 CMake 片段）
-├── db/migrations/   按序号执行的 SQL 迁移（含全部数据库特性）；e2e/seed/sql/ 数据集校验与补货 SQL；db/tests/ 特性自检
-├── docker/          公共基础镜像（brpc-base、brpc-otel-base、postgres、patroni）
-├── services/
-│   ├── order/            Go
-│   ├── inventory/        Go
-│   ├── pricing/          C++ bRPC
-│   ├── promotion/        C++ bRPC
-│   ├── recommendation/   C++ bRPC（pgvector 相似商品）
-│   ├── risk/             C++ bRPC（规则风控）
-│   ├── payment-adapter/  C23（支付回调验签 + outbox relay）
-│   ├── notification/     Python（通知，inbox 幂等）
-│   ├── bff/              Node.js + TS GraphQL（graphql-yoga）
-│   └── web/              React + Vite + Apollo Client（nginx 托管）
-├── deploy/
-│   ├── compose/     docker compose 及 Prometheus/Grafana/OTel Collector/Tempo/Loki 配置
-│   └── k8s/         kind、Istio、Prometheus Helm values、Kustomize（base/mesh/gateway/overlays）
-├── e2e/loadtest/        k6 脚本（lib/hot.js 按真实数据集热度抽样）
-├── tools/           数据集生成器（seed/）、告警 webhook 接收端（alert-sink/）
-└── scripts/         部署、冒烟、演练、备份、对账、线程转储等脚本；ci/ 下是 CI 共用的检查
-```
+2026-11-29 起按微服务拆分：每个服务在 `services/<name>/` 自包含，服务间只通过 `contracts/` 协作，平台层在 `platform/`、`deploy/`。
+两层目录、服务清单、数据归属与协作规则见 [docs/architecture.md](architecture.md)。
 
 ## 9. 里程碑
 
@@ -164,8 +140,9 @@ simple/
 | M6 | kind + Istio + APISIX 部署，治理策略生效 | 压测时限流生效；pricing 故障注入时熔断 + 降级 |
 | M7 | 故障演练手册：限流、熔断、降级、补偿、线程转储 | README 中步骤可重复执行 |
 | M8 | 引入 Kafka（+ Debezium CDC 可选） | 事件双写或迁移方案文档 + 演示 |
+| M10 | 微服务拆分：服务自包含目录、独立 CI、按 owner 迁移、跨服务数据访问改 gRPC / 事件 | 每个服务单独构建测试；边界检查 0 违规；旧库升级 == 全新库；冒烟、K8S、压测全部通过（[architecture.md](architecture.md)） |
 
-进度（2026-11-26）：M1–M7 ✅；M8 ✅（compose）——同一 outbox 两个投递游标（RabbitMQ 主链路 + Kafka 分析旁路），
+进度（2026-11-29）：M1–M7 ✅；M10 ✅（微服务拆分，见 [architecture.md](architecture.md)）；M8 ✅（compose）——同一 outbox 两个投递游标（RabbitMQ 主链路 + Kafka 分析旁路），
 analytics 消费者，取舍与演练见 [docs/kafka.md](kafka.md)；运维手册见 [docs/runbooks/](runbooks/README.md)。
 
 ## 10. 后续可完善
@@ -178,5 +155,5 @@ RabbitMQ Cluster Operator）；outbox/inbox 保留策略（platform/db/migration
 - 多租户（`tenant_id` + RLS）
 - APISIX JWT 鉴权、金丝雀发布；Istio 流量镜像
 - KEDA 按队列长度 / Kafka 消费延迟扩缩容消费者
-- 契约测试（buf breaking）、kind 上跑 CI
+- kind 上跑 CI
 - 各语言统一轻量 SDK（超时、重试、inbox、metrics、trace）

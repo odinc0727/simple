@@ -128,6 +128,7 @@ ingress-nginx 社区已停止维护。本项目从来没有用过 ingress-nginx 
 | py-spy | 0.4.4 | https://github.com/benfred/py-spy |
 | psycopg-pool | 3.3.3 | https://www.psycopg.org/psycopg3/docs/advanced/pool.html |
 | opentelemetry-api / -sdk / -exporter-otlp-proto-grpc | 1.45.2 | https://opentelemetry.io/docs/languages/python/ |
+| jsonschema（契约 CI：`contracts/events/check.py`，Draft 2020-12） | 4.26.0 | https://python-jsonschema.readthedocs.io/ |
 
 ## CI / 静态检查工具（核实日期 2026-11-25，GitHub releases `latest`）
 
@@ -136,6 +137,7 @@ ingress-nginx 社区已停止维护。本项目从来没有用过 ingress-nginx 
 | actions/checkout | v7（7.0.1） | https://github.com/actions/checkout |
 | Ruff | 0.17.6（镜像 ghcr.io/astral-sh/ruff:0.17.6，target py315） | https://docs.astral.sh/ruff/ |
 | ShellCheck | 0.11.0（镜像 koalaman/shellcheck:v0.11.0） | https://www.shellcheck.net/ |
+| Buf（契约 lint / breaking / 生成） | 1.75.0（镜像 bufbuild/buf:1.75.0） | https://buf.build/docs/ |
 | actionlint | 1.7.12（镜像 rhysd/actionlint:1.7.12） | https://github.com/rhysd/actionlint |
 | kustomize（CI lint job） | 5.8.3 | https://kubectl.docs.kubernetes.io/installation/kustomize/ |
 | act（本地验证工作流，不进入仓库） | 0.2.98，runner 镜像 catthehacker/ubuntu:act-24.04 | https://nektosact.com/ |

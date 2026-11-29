@@ -4,7 +4,7 @@
 #     configmap-reload 边车监视该目录，规则改动后 apply 即热加载（无需 helm upgrade）
 #   - alert-sink：Alertmanager webhook 接收端（deploy/alert-sink/alert_sink.py），用于本地验证告警送达
 # Kustomize configMapGenerator：https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/
-# 渲染需 --load-restrictor LoadRestrictionsNone（引用仓库根目录下的 tools/）
+# 渲染需 --load-restrictor LoadRestrictionsNone（引用本目录之外的 deploy/alert-sink 与 services/<name>/deploy/alerts.k8s.yml）
 # =============================================================================
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization

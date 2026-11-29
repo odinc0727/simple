@@ -52,7 +52,7 @@ SELECT schemaname, relname, indexrelname, idx_scan, pg_size_pretty(pg_relation_s
 - 热度：Zipf(0.8) × 叶子权重；向量 = 一级类目中心 + 叶子偏移 + 商品主体偏移 + 品牌偏移 + 噪声（8 维），相似推荐能聚到同类。
 - 仓库：24 个真实城市坐标（含 0008 的 SH/BJ/SZ 固定仓）；客户按 36 个城市人口加权落点；库存 = 已预占 + 30–120 天日销，热卖 ×3，长尾 6% 缺货。
 - 订单：日内曲线（晚高峰）、大促日历（618、双 11、双 12、年货节）；状态流转：约 4% 超时取消、5% 支付失败、1.5% 支付后取消，
-  其余 paid → shipped → completed；每单完整的状态历史、outbox（1 天前的已归档到 `ops.outbox_archive`）、支付与支付 outbox、
+  其余 paid → shipped → completed；每单完整的状态历史、outbox（1 天前的已归档到 `ops.outbox_archive`，0027 起为 `order_svc.outbox_archive`）、支付与支付 outbox、
   各服务 inbox、通知、分析日汇总、预占；`ops.jobs` 按 30 s / 60 s 节奏的历史运行记录。
 - UUIDv7 的时间戳与历史 `created_at` 一致（RFC 9562 §5.7）；姓名由常见姓氏 + 名字随机组合，邮箱为 `user0000001@mail.example.org`
   （保留域名 example.org，明显虚构但格式真实）；客户表没有手机号列，数据集不含任何真实个人信息。0008 的固定种子（e2e / smoke 依赖）不改动，生成的 SKU 为 `SKU1000xxxx`，排在种子之后。
@@ -120,7 +120,7 @@ e2e/seed/seed-restock.sh                    # 多轮 300/s 压测前“大促备
 | # | 位置 | 证据（前） | 原因 | 修复 | 后 |
 |---|---|---|---|---|---|
 | A | 商品搜索 `searchProducts`（0024 + BFF） | 2,385 次、22.78 ms、508 buffer/次，合计 54 s；`catalog.products` 一轮被顺序扫描 1,239 次、读 2,480 万行；k6 search p95 92 ms | `name ILIKE '%词%'` 没有可用索引；命中少的词要扫完整表。pg_trgm 只能索引 ≥ 3 字的词，k6 词表 307 个里 150 个是 2 字中文词（手机、鼠标）——事务内试建 trigram 索引：3 字以上 6.54 → 1.11 ms，2 字 5.75 → 5.74 ms | 内置功能实现二元组索引：`catalog.name_bigrams(name)`（相邻 2 字符集合）上建 GIN，查询先 `@>` 预筛再 ILIKE 复核；1 字关键词保持原写法 | 307 个词逐个：平均 6.16 → 0.19 ms，最慢 15.16 → 0.80 ms；压测中 2,407 次 1.80 ms、189.4 buffer（含库存子查询）；products 顺序扫描 0 次；k6 search p95 18.3 ms |
-| B | 商品可售库存子查询（0025 + BFF） | 每页 20 个商品的库存子查询约 230 buffer（列表 249 / 搜索 508 buffer/次中的大头） | 经 `ops.v_stock_levels` 按 sku 再关联 products、warehouses，汇总可售量用不到这两张表 | `ops.v_product_available`（按 product_id 分组，条件下推到 stock 唯一索引） | 同一批 8 个类目首页：232 → 100 buffer、0.272 → 0.147 ms；2 万个商品两种写法结果 0 差异 |
+| B | 商品可售库存子查询（0025 + BFF） | 每页 20 个商品的库存子查询约 230 buffer（列表 249 / 搜索 508 buffer/次中的大头） | 经 `ops.v_stock_levels` 按 sku 再关联 products、warehouses，汇总可售量用不到这两张表 | `ops.v_product_available`（按 product_id 分组，条件下推到 stock 唯一索引；0027/0028 起由 inventory 的 `GetAvailability` gRPC 用同样的写法提供，视图已删除） | 同一批 8 个类目首页：232 → 100 buffer、0.272 → 0.147 ms；2 万个商品两种写法结果 0 差异 |
 | C | 类目列表页（0024 + BFF） | 1,507 次（缓存未命中）2.05 ms、249 buffer/次；最小叶子 furniture 首页沿 sku 索引过滤掉 1,719 行 | 只有 sku 索引，稀疏类目要边走边过滤 | `(category, sku) WHERE active` 索引；叶子类目用等值条件（`= ANY(数组)` 不会用它做有序扫描）；删掉从未使用的 `(category, price_cents)` | 叶子页 0.80 ms、103.6 buffer；一级类目页 0.51 ms、91.6 buffer（A、B、C 合计效果） |
 | D | BFF `customers`（代码） | 返回 149,361 行、6.9 MB、0.3–0.4 s | `id <= 种子上界` 把所有更早注册的客户都算进来（UUIDv7 按时间递增） | 两端都限定为 0008 种子范围 | 2 行、0.035 s |
 | E | BFF `products` 一次返回全部（代码 + schema） | 19,005 行；带相似推荐时 2.33–6.66 s（1.9 万次推荐调用） | 无分页 | 按 sku 键集分页（默认 20、最多 50）+ Redis 读缓存 | 20 行、0.065 s；k6 products p95 10.75 ms |

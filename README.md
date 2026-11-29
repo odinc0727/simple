@@ -4,13 +4,14 @@ Go · C++26（Apache bRPC）· C23 · Python · Node.js/TypeScript（GraphQL BFF
 PostgreSQL 19（UUIDv7 / PostGIS / pgvector / 分区 / RLS）· RabbitMQ（Transactional Outbox + Inbox，主链路）· Kafka 4.4 KRaft（分析旁路）
 Docker Compose（开发，无网关）· kind + Istio + Gateway API + APISIX（集群）· Prometheus / Grafana / OpenTelemetry / Loki
 
+- **架构（目录、服务清单、数据归属、服务间协作、迁移、CI）：[docs/architecture.md](docs/architecture.md)**；每个服务的接口 / 依赖 / 开发命令见 `services/<name>/README.md`
 - 总体设计与路线图：[docs/PLAN.md](docs/PLAN.md)
 - 版本清单与来源：[docs/VERSIONS.md](docs/VERSIONS.md)
 - 运维手册：[docs/runbooks/](docs/runbooks/README.md)（线程转储、outbox / DLQ、补偿、压测、告警处置与演练、备份恢复）
 - Kubernetes 部署（kind + Istio + Gateway API 入口与网格路由 + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
 - 中间件完善度清单（指标 / 健康检查 / 资源限制 / PDB / 持久化 / 看板 / 告警 / 备份）：[docs/middleware.md](docs/middleware.md)
 - 数据库慢查询 / 索引排查（真实规模数据集定义、pg_stat_statements、auto_explain、前后对比）：[docs/db-performance.md](docs/db-performance.md)
-- 服务间契约（gRPC / bRPC 接口、代码生成、兼容性检查）：[contracts/README.md](contracts/README.md)
+- 服务间契约（gRPC / bRPC 接口、异步事件 JSON Schema、代码生成、兼容性检查）：[contracts/README.md](contracts/README.md)
 - Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
 - 密钥治理（本地生成、K8S Secret、生产 External Secrets / Vault）：[docs/secrets.md](docs/secrets.md)
 - 当前进度：见 PLAN.md §9 里程碑；本 README 只记录**已实现且已验证**的内容
@@ -33,13 +34,13 @@ docker build -t simple/brpc-otel-base:1.18.0-otel1.30.0 platform/cpp/images/brpc
 scripts/compose-up.sh --profile obs          # 不要可观测性时去掉 --profile obs（此时各服务 OTel SDK 关闭）
 docker compose -f deploy/compose/compose.yaml ps
 
-# 3) 数据库特性自检（uuidv7 / 向量 / 距离 / 触发器 / 外键 / RLS / 列权限 / 物化视图 / 分区）
+# 3) 数据库特性自检（uuidv7 / 向量 / 距离 / 触发器 / 外键 / 服务边界 / 列权限 / 任务状态视图 / 分区）
 scripts/db-check.sh
 
 # 4) 端到端冒烟测试（下单 → 计价 → 预占 → outbox → RabbitMQ → 消费确认 → 幂等
 #    → 支付回调(C) → paid/cancelled → 通知；风控拒单；相似商品推荐）
 e2e/smoke.sh
-e2e/smoke-graphql.sh                       # 经 BFF 的 GraphQL 冒烟（RLS、风控、taskStatus）
+e2e/smoke-graphql.sh                       # 经 BFF 的 GraphQL 冒烟（客户隔离、风控、taskStatus）
 WEB_URL=http://localhost:8088 npm --prefix services/web ci && npm --prefix services/web run e2e   # 浏览器 e2e（需本机 Chrome）
 
 # 5) 可观测性（Prometheus :9090，Grafana :3000 匿名只读 / admin 密码见 .env 的 GRAFANA_ADMIN_PASSWORD，
@@ -77,7 +78,7 @@ scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/grap
 | payment-adapter | C23 | 8085→8080 | 支付回调 `POST /v1/payments/callback`（HMAC 验签、幂等）+ outbox relay → RabbitMQ |
 | analytics | Go 1.27 | 8086→8080 | Kafka 消费组：订单事件按天聚合（`analytics_svc`），event_id 去重 |
 | kafka-1/2/3 | Kafka 4.4.0（KRaft，3 broker，RF=3 / min.insync=2） | 29092 / 29093 / 29094（box 调试） | 主题 `simple.order-events`（6 分区，key=订单 id）；order 的 Kafka relay 从 outbox 投递 |
-| bff | Node.js 26 / TypeScript 7 | 4000 | GraphQL（graphql-yoga），`x-customer-id` 身份 + RLS，推荐失败降级为空列表 |
+| bff | Node.js 26 / TypeScript 7 | 4000 | GraphQL（graphql-yoga），`x-customer-id` 身份；订单 / 时间线经 order gRPC、可售量经 inventory gRPC（失败降级为 0），推荐失败降级为空列表 |
 | web | React 19 / Vite 8（nginx） | 8088→8080 | 下单、订单时间线、任务状态（outbox/inbox） |
 | otel-collector / tempo / loki / grafana | — | 4317·4318 / 3200 / 3100 / 3000 | `obs` profile：链路、日志、看板 |
 | postgres（经 HAProxy） | PostgreSQL 19 ×3（Patroni 4.1.5 + etcd v3.7.4） | 5432 主库、5433 只读副本 | 超级用户 `postgres`，密码 `POSTGRES_PASSWORD`；各服务角色密码 `DB_PASSWORD_<ROLE>`（均在 `deploy/compose/.env`）。应用连别名 `postgres:5432`，由 HAProxy 探活打到当前主库 |
@@ -187,21 +188,23 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 
 ## CI 与单元测试
 
-工作流 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（push 到 main / PR / 手动触发）：三个 job 都只调用 `scripts/ci/*.sh`，
-工具链全部是固定版本的 Docker 镜像，本地与 CI 行为一致，宿主机只需 docker、curl、python3。
+每个服务有自己的 CI 入口 `services/<name>/ci.sh [lint|test|it|build]`（只依赖 docker）和路径过滤的工作流
+`.github/workflows/svc-<name>.yml`：只有该服务目录或它依赖的 `contracts/`、`platform/`、迁移变化时才运行。
+契约与平台层各有 [`contracts.yml`](.github/workflows/contracts.yml)、[`platform.yml`](.github/workflows/platform.yml)。
+整仓门禁 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)（push 到 main / PR / 手动）三个 job 只调用 `scripts/ci/*.sh`，本地与 CI 一致：
 
 | Job | 脚本 | 内容 |
 |---|---|---|
-| lint | `scripts/ci/lint.sh`、`scripts/ci/check-alerts.sh` | gofmt、go vet；ruff（[`ruff.toml`](ruff.toml)）；shellcheck；actionlint；bff / web `tsc --noEmit`；kustomize 渲染全部 K8S 入口；Markdown 相对链接 / 锚点（`scripts/check-links.py --offline`）；promtool 规则检查与单元测试、amtool 配置检查、compose / K8S 告警规则同步、runbook 锚点 |
-| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`platform/go`、`services/order`）；`scripts/tests`（gen-secrets、数据集生成器：类目与 0023 一致 / UUIDv7 / 可复现 / 文件内外键）；`deploy/alert-sink`；notification 日志格式；bff 配置与 LIKE 转义（`node --test`） |
-| compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建 bRPC 基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ smoke、GraphQL smoke、db-check、verify-tracing；失败时打印容器状态与日志 |
+| lint | `scripts/ci/lint.sh`、`scripts/ci/check-alerts.sh` | 契约（buf lint / breaking、生成代码、事件 schema）；各服务 `ci.sh lint`（gofmt + go vet、ruff、C/C++ 编译告警、tsc）；shellcheck；actionlint；kustomize 渲染全部 K8S 入口；Markdown 链接 / 锚点；promtool 规则检查与单测（平台 + 服务自有告警）、amtool、compose / K8S 告警同步、runbook 锚点 |
+| unit | `scripts/ci/unit.sh` | 各服务 `ci.sh test`；有数据库的服务 `ci.sh it`（临时 PostgreSQL 跑完全部迁移，以本服务角色执行）；平台 Go 库、维护进程；迁移测试 `platform/db/test-migrations.sh`；脚本与数据集生成器测试 |
+| compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ REST / GraphQL 冒烟、db-check、事件负载按 schema 校验、链路；失败时打印容器状态与日志 |
 
 本地验证：直接运行上述脚本；或用 [act](https://nektosact.com/) 跑 lint / unit
 （`act -j lint --bind -P ubuntu-24.04=catthehacker/ubuntu:act-24.04`，`--bind` 让容器内 `docker run -v $PWD` 的路径与宿主一致）。
 外部链接（需要外网）：`python3 scripts/check-links.py`（检查全部受版本控制文件中的 URL，跳过本地地址与需登录的站点）。
 compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job 容器里无法访问，请直接运行脚本。
 
-## 当前进度（2026-11-26）
+## 当前进度（2026-11-29）
 
 | 里程碑 | 状态 |
 |---|---|
@@ -214,10 +217,11 @@ compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job �
 | M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者）、[数据层故障转移](docs/runbooks/ha-failover.md)（compose 与 kind 3 worker 均已实测） |
 | M8 Kafka | ✅ compose：Kafka 4.4.0 KRaft + outbox Kafka relay + analytics 消费者，已验证回填 / 故障隔离 / 回放幂等 / 链路（[docs/kafka.md](docs/kafka.md)）；K8S：Strimzi 1.3.1 管理的 Kafka 4.3.2 + analytics（[deploy/k8s/README.md §9](deploy/k8s/README.md#9-kafka-旁路与-analyticsstrimzi)） |
 | M9 告警与中间件完善 | ✅ 告警规则 66 条 K8S / 43 条 compose（`scripts/ci/check-alerts.sh`）、Alertmanager + 本地 webhook 接收器（[docs/runbooks/alerts.md](docs/runbooks/alerts.md)）；数据层在 compose（Patroni / Redis Cluster / RabbitMQ 3 / Kafka 3）与 kind（CloudNativePG / Redis STS / RabbitMQ Operator / Strimzi 3，1 控制面 + 3 worker）均已部署并做故障演练（[docs/middleware.md](docs/middleware.md)） |
+| M10 微服务拆分 | ✅ 按服务自包含的目录与独立 CI、按 owner 的迁移账本、跨服务数据访问改为 gRPC / 事件、事件 JSON Schema（[docs/architecture.md](docs/architecture.md)） |
 
 ## 目录
 
-见 [docs/PLAN.md §8](docs/PLAN.md#8-目录结构)。
+见 [docs/architecture.md](docs/architecture.md#目录两层)：`contracts/`（契约）、`platform/`（平台库与数据库设施）、`services/<name>/`（自包含的服务）、`deploy/`（运行环境）、`e2e/`（跨服务测试）。
 
 ## 提交规范
 

@@ -45,7 +45,7 @@ done
 [[ "$(jq_py 'd["data"]["order"]["status"]' <<<"$r")" == "paid" ]] || fail "$r"
 echo "   $r"
 
-echo "4) Bob 看不到 Alice 的订单（BFF 归属校验 + RLS）"
+echo "4) Bob 看不到 Alice 的订单（BFF 传 customer_id，order 服务校验归属）"
 r=$(gql "$BOB" 'query($id: ID!) { order(id: $id) { id } myOrders(limit: 50) { id } }' "{\"id\":\"$oid\"}")
 [[ "$(jq_py 'd["data"]["order"] is None and all(o["id"] != "'"$oid"'" for o in d["data"]["myOrders"])' <<<"$r")" == "True" ]] || fail "$r"
 
