@@ -10,7 +10,7 @@ Docker Compose（开发，无网关）· kind + Istio + Gateway API + APISIX（�
 - Kubernetes 部署（kind + Istio + Gateway API 入口与网格路由 + APISIX + Strimzi + Prometheus/Alertmanager）：[deploy/k8s/README.md](deploy/k8s/README.md)
 - 中间件完善度清单（指标 / 健康检查 / 资源限制 / PDB / 持久化 / 看板 / 告警 / 备份）：[docs/middleware.md](docs/middleware.md)
 - 数据库慢查询 / 索引排查（真实规模数据集定义、pg_stat_statements、auto_explain、前后对比）：[docs/db-performance.md](docs/db-performance.md)
-- gRPC / bRPC 契约与代码生成：[proto/README.md](proto/README.md)
+- 服务间契约（gRPC / bRPC 接口、代码生成、兼容性检查）：[contracts/README.md](contracts/README.md)
 - Kafka 设计与取舍：[docs/kafka.md](docs/kafka.md)
 - 密钥治理（本地生成、K8S Secret、生产 External Secrets / Vault）：[docs/secrets.md](docs/secrets.md)
 - 当前进度：见 PLAN.md §9 里程碑；本 README 只记录**已实现且已验证**的内容
