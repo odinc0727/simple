@@ -17,7 +17,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	inventoryv1 "simple/gen/go/simple/inventory/v1"
+	inventoryv1 "simple/contracts/inventory/v1"
 )
 
 var reserveResults = promauto.NewCounterVec(prometheus.CounterOpts{

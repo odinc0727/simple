@@ -14,7 +14,7 @@ K8S（CNPG）只同步了配置与加载路径，**未在 kind 上复测**（kin
 | [auto_explain](https://www.postgresql.org/docs/19/auto-explain.html) | 超过阈值的语句把实际执行计划写进日志 | `log_min_duration=200ms`、`sample_rate=0.1`、`log_analyze/log_buffers=on`、`log_timing=off`、`log_nested_statements=on` | 设置 `auto_explain.*` 参数即由 Operator 自动加入预加载 |
 | [track_io_timing](https://www.postgresql.org/docs/19/runtime-config-statistics.html#GUC-TRACK-IO-TIMING) | 计划与统计中区分 I/O 时间 | `on` | `on` |
 
-配置位置：`docker/patroni/patroni.yml`（新集群 bootstrap 用）、`docker/postgres/Dockerfile`（单机镜像 CMD）、
+配置位置：`platform/db/images/patroni/patroni.yml`（新集群 bootstrap 用）、`platform/db/images/postgres/Dockerfile`（单机镜像 CMD）、
 `deploy/k8s/base/infra/postgres-cluster.yaml`。已运行的 Patroni 集群需 `patronictl edit-config` 后滚动重启
 （`shared_preload_libraries` 只能重启生效）。
 
@@ -32,12 +32,12 @@ SELECT schemaname, relname, indexrelname, idx_scan, pg_size_pretty(pg_relation_s
 
 函数 / 视图内部语句再逐条 `EXPLAIN (ANALYZE, BUFFERS)`（带 `SET LOCAL ROLE` 与 `app.customer_id`，与线上 RLS 一致）。
 
-## 2. 数据集（tools/seed，可复现）
+## 2. 数据集（e2e/seed，可复现）
 
 ### 2.1 定义
 
-`tools/seed/gen_dataset.py`（只用 Python 标准库）按固定种子 `20261126` 生成，同一 `--scale` + `--end` 输出逐字节相同
-（`scripts/tests/test_seed_gen.py` 校验）。生成文件不入库，只提交生成器。
+`e2e/seed/gen_dataset.py`（只用 Python 标准库）按固定种子 `20261126` 生成，同一 `--scale` + `--end` 输出逐字节相同
+（`e2e/seed/test_seed_gen.py` 校验）。生成文件不入库，只提交生成器。
 
 | 规模 | SKU | 客户 | 历史订单 | 历史月数 | 说明 |
 |---|---|---|---|---|---|
@@ -45,7 +45,7 @@ SELECT schemaname, relname, indexrelname, idx_scan, pg_size_pretty(pg_relation_s
 | **medium**（默认） | 20,000 | 200,000 | 600,000 | 6 | 本文所有数字；生成 90 s、13,421,118 行、2.5 GB |
 | large | 100,000 | 1,000,000 | 5,000,000 | 12 | **未实测** |
 
-生成规则（细节见 `tools/seed/gen_dataset.py` 与 `tools/seed/catalog_data.py` 注释）：
+生成规则（细节见 `e2e/seed/gen_dataset.py` 与 `e2e/seed/catalog_data.py` 注释）：
 
 - 类目：8 个一级（数码 / 服饰 / 生鲜 / 家居 / 美妆个护 / 食品饮料 / 母婴 / 图书）、41 个叶子（迁移 0023 `catalog.categories`）；
   中文品名 = 虚构品牌 + 系列 + 商品主体词 + 规格；价格按叶子类目的对数正态分布并取“心理价位”（如 ¥349、¥29.9）。
@@ -73,13 +73,13 @@ SELECT schemaname, relname, indexrelname, idx_scan, pg_size_pretty(pg_relation_s
 ### 2.3 生成与加载
 
 ```bash
-scripts/seed-load.sh                       # 默认 --scale medium --target compose；--end 缺省取当前整点
-scripts/seed-restock.sh                    # 多轮 300/s 压测前“大促备货”，并重新导出 loadtest/data/hot.json
+e2e/seed/seed-load.sh                       # 默认 --scale medium --target compose；--end 缺省取当前整点
+e2e/seed/seed-restock.sh                    # 多轮 300/s 压测前“大促备货”，并重新导出 e2e/loadtest/data/hot.json
 ```
 
 `seed-load.sh`：生成 → 建历史月分区 → 4 路并行 COPY（`session_replication_role=replica` 跳过触发器 / 外键）→
-`db/seed/verify.sql` 全量校验（外键、跨服务引用、预占合计 = reserved、状态 = 最后一条历史、UUIDv7 = created_at 等 20 项，任一非 0 即失败）
-→ `VACUUM (ANALYZE)` → 刷新 `report.mv_daily_sales` → 导出 k6 样本 `loadtest/data/hot.json`。实测（medium）：
+`e2e/seed/sql/verify.sql` 全量校验（外键、跨服务引用、预占合计 = reserved、状态 = 最后一条历史、UUIDv7 = created_at 等 20 项，任一非 0 即失败）
+→ `VACUUM (ANALYZE)` → 刷新 `report.mv_daily_sales` → 导出 k6 样本 `e2e/loadtest/data/hot.json`。实测（medium）：
 
 | 阶段 | 首次（含生成） | `compose-smoke --fresh` 后重载（复用生成文件） |
 |---|---|---|
@@ -124,7 +124,7 @@ scripts/seed-restock.sh                    # 多轮 300/s 压测前“大促备�
 | C | 类目列表页（0024 + BFF） | 1,507 次（缓存未命中）2.05 ms、249 buffer/次；最小叶子 furniture 首页沿 sku 索引过滤掉 1,719 行 | 只有 sku 索引，稀疏类目要边走边过滤 | `(category, sku) WHERE active` 索引；叶子类目用等值条件（`= ANY(数组)` 不会用它做有序扫描）；删掉从未使用的 `(category, price_cents)` | 叶子页 0.80 ms、103.6 buffer；一级类目页 0.51 ms、91.6 buffer（A、B、C 合计效果） |
 | D | BFF `customers`（代码） | 返回 149,361 行、6.9 MB、0.3–0.4 s | `id <= 种子上界` 把所有更早注册的客户都算进来（UUIDv7 按时间递增） | 两端都限定为 0008 种子范围 | 2 行、0.035 s |
 | E | BFF `products` 一次返回全部（代码 + schema） | 19,005 行；带相似推荐时 2.33–6.66 s（1.9 万次推荐调用） | 无分页 | 按 sku 键集分页（默认 20、最多 50）+ Redis 读缓存 | 20 行、0.065 s；k6 products p95 10.75 ms |
-| F | `scripts/reconcile.sh`（对账脚本） | 关联子查询版库存核对 120 s 仍未完成；排空检查 `status <> 'published'` 每次顺序扫描 57.5 万行 payment outbox；订单按 created_at 过滤每次顺序扫描 orders 3 次 | 关联子查询；`<>` 用不上部分索引；orders 没有 created_at 索引 | 集合式核对；排空检查只数 pending / dead（命中部分索引）；用 UUIDv7 主键下界（since 前 5 分钟）+ created_at 双条件 | 整个对账 1.7 s；orders 顺序扫描 0 次 |
+| F | `e2e/reconcile.sh`（对账脚本） | 关联子查询版库存核对 120 s 仍未完成；排空检查 `status <> 'published'` 每次顺序扫描 57.5 万行 payment outbox；订单按 created_at 过滤每次顺序扫描 orders 3 次 | 关联子查询；`<>` 用不上部分索引；orders 没有 created_at 索引 | 集合式核对；排空检查只数 pending / dead（命中部分索引）；用 UUIDv7 主键下界（since 前 5 分钟）+ created_at 双条件 | 整个对账 1.7 s；orders 顺序扫描 0 次 |
 
 ## 5. 检查过但保持不变
 

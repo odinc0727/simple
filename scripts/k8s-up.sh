@@ -6,7 +6,7 @@
 #   用法：scripts/k8s-up.sh            （需要 docker、kind、kubectl、istioctl、helm、kustomize 在 PATH 中）
 #   清理：kind delete cluster --name simple
 # 镜像来自本地 compose 构建（docker compose -f deploy/compose/compose.yaml build），再 kind load 进节点。
-#   C++ 服务依赖基础镜像：docker/brpc-base → docker/brpc-otel-base（见 README「快速开始」）
+#   C++ 服务依赖基础镜像：platform/cpp/images/brpc-base → platform/cpp/images/brpc-otel-base（见 README「快速开始」）
 # 版本：kind v0.33.0 / kindest/node:v1.37.0 / Istio 1.32.0 / Helm 4.3.2 / Kustomize 5.8.3 /
 #       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0 / Alertmanager v0.35.1 / kube-state-metrics v2.20.0）/ APISIX 3.21.0 /
 #       Strimzi 1.3.1（Kafka 4.3.2，KRaft）/ CloudNativePG 1.30.2 / RabbitMQ Cluster Operator 2.23.3

@@ -18,4 +18,4 @@
 
 - compose 命令前缀 `C="docker compose -f deploy/compose/compose.yaml"`（box 上需 `sudo`）。
 - K8S 命令前缀 `K=kubectl`，命名空间 `simple`（应用）、`gateway`（APISIX）、`observability`。
-- 通用脚本：`scripts/threaddump.sh`、`scripts/dlq.sh`、`scripts/smoke.sh`、`scripts/verify-tracing.sh`、`scripts/alerts-drill.sh`、`scripts/pg-backup.sh`。
+- 通用脚本：`scripts/threaddump.sh`、`scripts/dlq.sh`、`e2e/smoke.sh`、`e2e/verify-tracing.sh`、`e2e/drills/alerts-drill.sh`、`scripts/pg-backup.sh`。

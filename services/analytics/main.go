@@ -38,7 +38,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
-	"simple/internal/platform"
+	"simple/platform"
 )
 
 var (

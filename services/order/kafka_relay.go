@@ -18,7 +18,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
-	"simple/internal/platform"
+	"simple/platform"
 )
 
 // =============================================================================

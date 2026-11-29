@@ -1,0 +1,5 @@
+# 构建上下文排除项 https://docs.docker.com/build/concepts/context/#dockerignore-files
+payment-adapter
+deploy
+migrations
+README.md

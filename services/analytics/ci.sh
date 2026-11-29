@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# =============================================================================
+# analytics 服务的独立 CI 入口（本地与 .github/workflows/svc-analytics.yml 共用；只依赖 docker）
+#   用法：services/analytics/ci.sh [lint|test|build|all]（默认 all；可在任意目录执行）
+#   lint ：gofmt -l + go vet          https://pkg.go.dev/cmd/gofmt  https://pkg.go.dev/cmd/vet
+#   test ：go test -race -count=1     https://go.dev/doc/articles/race_detector
+#   build：docker build 服务镜像 simple/analytics:dev（命名上下文传入 contracts/gen/go、platform/go）
+# 全部在本目录内以 GOWORK=off 运行：只依赖本服务 go.mod 中声明的模块（replace 指向的契约与平台库），
+#   不依赖仓库根目录的 go.work，证明服务可以单独开发与构建。
+# =============================================================================
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"          # 仅用于挂载 replace 指向的兄弟目录（contracts/gen/go、platform/go）
+GO_IMAGE=golang:1.27.4-trixie                # 版本见 docs/VERSIONS.md
+SVC=analytics
+go_run() {
+  # 只挂载本服务 + 它依赖的两个仓库内 module，按原相对位置摆放
+  docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=1 \
+    -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache \
+    -v "$HERE":/src/services/$SVC:ro -v "$REPO/contracts/gen/go":/src/contracts/gen/go:ro -v "$REPO/platform/go":/src/platform/go:ro \
+    -w /src/services/$SVC "$GO_IMAGE" sh -euc "$1"
+}
+lint()  { go_run 'out=$(gofmt -l .); [ -z "$out" ] || { echo "gofmt needed:"; echo "$out"; exit 1; }; go vet ./...'; echo "$SVC lint ok"; }
+test_() { go_run 'go test -race -count=1 ./...'; echo "$SVC test ok"; }
+build() {
+  docker build -q -t simple/$SVC:dev --build-context contracts="$REPO/contracts/gen/go" \
+    --build-context platform="$REPO/platform/go" "$HERE" >/dev/null
+  echo "$SVC image simple/$SVC:dev ok"
+}
+case "${1:-all}" in
+  lint) lint ;; test) test_ ;; build) build ;; all) lint; test_; build ;;
+  *) echo "usage: $0 [lint|test|build|all]" >&2; exit 2 ;;
+esac

@@ -86,5 +86,5 @@ kept 1 backups, 627 MiB of 7600 MiB budget
    ```
    未加 `--no-owner`：对象属主恢复为原来的迁移角色；登录角色与密码是集群级对象，不在 `pg_dump` 中，保持不变。
 4. 再跑一次迁移 Job（幂等，补上备份之后新增的迁移）：`kubectl -n simple delete job migrate --ignore-not-found && kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/overlays/kind | kubectl apply -f -`（compose：`docker compose -f deploy/compose/compose.yaml up migrate`）。
-5. 扩容服务，执行 `scripts/smoke.sh`（compose）或 `GRAPHQL_URL=http://localhost:18080/graphql scripts/smoke-graphql.sh`（K8S）验证；确认无误后 `DROP DATABASE simple_before_restore`。
+5. 扩容服务，执行 `e2e/smoke.sh`（compose）或 `GRAPHQL_URL=http://localhost:18080/graphql e2e/smoke-graphql.sh`（K8S）验证；确认无误后 `DROP DATABASE simple_before_restore`。
 6. Outbox 中备份时刻之后已投递的事件会在下游重复出现的可能：消费方按事件 ID 幂等去重（见 [outbox-dlq.md](outbox-dlq.md)）。

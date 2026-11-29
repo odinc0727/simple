@@ -1,0 +1,6 @@
+# 构建上下文排除项（上下文 = 本服务目录）https://docs.docker.com/build/concepts/context/#dockerignore-files
+deploy
+migrations
+README.md
+Makefile
+*.test

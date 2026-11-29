@@ -1,0 +1,18 @@
+# =============================================================================
+# Go 代码生成（buf generate，配置格式 v2）：https://buf.build/docs/configuration/v2/buf-gen-yaml/
+#   插件用本地二进制（contracts/gen.sh 在固定版本的 golang 镜像里安装），不依赖 BSR 远程插件，离线可复现。
+#   out = gen/go：独立 Go module `simple/contracts`（gen/go/go.mod），各 Go 服务 go.mod 里 require + replace 引用。
+#   opt module=simple/contracts：按 go_package 去掉模块前缀，生成到 gen/go/<domain>/v1/。
+#     protoc-gen-go 参数：https://protobuf.dev/reference/go/go-generated/#invocation
+#     protoc-gen-go-grpc：https://pkg.go.dev/google.golang.org/grpc/cmd/protoc-gen-go-grpc
+# C++（bRPC）与 Node（@grpc/proto-loader 运行时加载）不在这里生成，见 contracts/README.md。
+# =============================================================================
+version: v2
+clean: false
+plugins:
+  - local: protoc-gen-go
+    out: gen/go
+    opt: [module=simple/contracts]
+  - local: protoc-gen-go-grpc
+    out: gen/go
+    opt: [module=simple/contracts]

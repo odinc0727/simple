@@ -30,10 +30,18 @@
 #   Kafka / Prometheus 等避免吃满宿主机内存）；restart: unless-stopped；有 shell 工具的镜像配置 healthcheck，
 #   Tempo / Loki / Collector 为 distroless 镜像（无 shell / wget），健康由 Prometheus 抓取 + TelemetryBackendDown 告警覆盖。
 #   mem_limit：https://docs.docker.com/reference/compose-file/services/#mem_limit
-# 告警：Prometheus → Alertmanager → alert-sink（obs profile），规则 prometheus/alerts.yml，演练 scripts/alerts-drill.sh compose
+# 告警：Prometheus → Alertmanager → alert-sink（obs profile），规则 prometheus/alerts.yml，演练 e2e/drills/alerts-drill.sh compose
 # =============================================================================
 name: simple
 
+# 各服务以自己的目录为构建上下文；仓库内依赖（契约、平台库）以 BuildKit 命名上下文显式传入，
+#   与 Dockerfile 中的 COPY --from=<name> 对应。https://docs.docker.com/reference/compose-file/build/#additional_contexts
+x-go-contexts: &go-contexts
+  contracts: ../../contracts/gen/go
+  platform: ../../platform/go
+x-cpp-contexts: &cpp-contexts
+  contracts: ../../contracts/proto
+  platform-cpp: ../../platform/cpp
 x-go-env: &go-env
   LOG_LEVEL: info
   # 优雅停机等待时间（与下面 stop_grace_period 配合）
@@ -139,7 +147,7 @@ services:
 
   pg-0:
     <<: *pg
-    build: ../../docker/patroni      # 镜像只由 pg-0 构建一次，pg-1/pg-2 复用同名镜像
+    build: ../../platform/db/images/patroni      # 镜像只由 pg-0 构建一次，pg-1/pg-2 复用同名镜像
     hostname: pg-0
     environment:
       <<: *pg-env
@@ -281,15 +289,14 @@ services:
 
   # ---------------------------------------------------------------------------
   # C++ bRPC 服务。镜像依赖 simple/brpc-base，首次请先构建：
-  #   docker build -t simple/brpc-base:1.18.0 docker/brpc-base
+  #   docker build -t simple/brpc-base:1.18.0 platform/cpp/images/brpc-base
   # 内置运维页面（同业务端口）：/health /status /vars /brpc_metrics /threads /flags
   # ---------------------------------------------------------------------------
   promotion:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/brpc.Dockerfile
-      args: { SERVICE: promotion }
+      context: ../../services/promotion
+      additional_contexts: *cpp-contexts
     image: simple/promotion:dev
     environment: *otel-http-env
     cap_add: [SYS_PTRACE]          # 允许容器内 eu-stack/gdb 附加进程做线程转储
@@ -308,9 +315,8 @@ services:
   pricing:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/brpc.Dockerfile
-      args: { SERVICE: pricing }
+      context: ../../services/pricing
+      additional_contexts: *cpp-contexts
     image: simple/pricing:dev
     environment: *otel-http-env
     cap_add: [SYS_PTRACE]
@@ -330,9 +336,8 @@ services:
   risk:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/brpc.Dockerfile
-      args: { SERVICE: risk }
+      context: ../../services/risk
+      additional_contexts: *cpp-contexts
     image: simple/risk:dev
     environment: *otel-http-env
     cap_add: [SYS_PTRACE]
@@ -351,9 +356,8 @@ services:
   recommendation:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/brpc.Dockerfile
-      args: { SERVICE: recommendation }
+      context: ../../services/recommendation
+      additional_contexts: *cpp-contexts
     image: simple/recommendation:dev
     cap_add: [SYS_PTRACE]
     restart: unless-stopped
@@ -409,9 +413,8 @@ services:
   inventory:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/go.Dockerfile
-      args: { SERVICE: inventory }
+      context: ../../services/inventory
+      additional_contexts: *go-contexts
     image: simple/inventory:dev
     restart: unless-stopped
     environment:
@@ -437,9 +440,8 @@ services:
   order:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/go.Dockerfile
-      args: { SERVICE: order }
+      context: ../../services/order
+      additional_contexts: *go-contexts
     image: simple/order:dev
     restart: unless-stopped
     environment:
@@ -687,9 +689,8 @@ services:
   analytics:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/go.Dockerfile
-      args: { SERVICE: analytics }
+      context: ../../services/analytics
+      additional_contexts: *go-contexts
     image: simple/analytics:dev
     restart: unless-stopped
     environment:
@@ -714,8 +715,8 @@ services:
   bff:
     logging: *default-logging
     build:
-      context: ../..
-      dockerfile: services/bff/Dockerfile
+      context: ../../services/bff
+      additional_contexts: { contracts: ../../contracts/proto }
     image: simple/bff:dev
     restart: unless-stopped
     environment:
@@ -759,7 +760,7 @@ services:
     logging: *default-logging
     image: grafana/k6:2.4.0
     profiles: ["load"]
-    volumes: ["../../loadtest:/scripts:ro"]
+    volumes: ["../../e2e/loadtest:/scripts:ro"]
     environment:
       BASE_URL: http://order:8080
 
@@ -794,7 +795,7 @@ services:
   # ---------------------------------------------------------------------------
   # 告警通知：Prometheus → Alertmanager → alert-sink（本地 webhook 接收端，打印并保存收到的告警）
   #   Alertmanager UI http://localhost:9093   alert-sink http://localhost:9096/alerts
-  #   演练：scripts/alerts-drill.sh compose
+  #   演练：e2e/drills/alerts-drill.sh compose
   # ---------------------------------------------------------------------------
   alertmanager:
     logging: *default-logging
@@ -826,7 +827,7 @@ services:
     user: "65534:65534"
     read_only: true
     volumes:
-      - ../../tools/alert-sink:/app:ro
+      - ../../deploy/alert-sink:/app:ro
     ports: ["127.0.0.1:9096:8080"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=3)"]

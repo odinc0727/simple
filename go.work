@@ -1,0 +1,16 @@
+// =============================================================================
+// Go 工作区：仓库内多个 module 联调用（IDE / gopls 一次加载全部 module，跨 module 跳转与重构）。
+//   https://go.dev/ref/mod#workspaces   https://go.dev/doc/tutorial/workspaces
+// 每个服务的 go.mod 里已经用 replace 指向 contracts/gen/go 与 platform/go，所以：
+//   - 不用 go.work 也能在服务目录下独立 build / test（CI 用 GOWORK=off 验证这一点）；
+//   - go.work 只是开发便利，不参与镜像构建（Dockerfile 里 GOWORK=off）。
+// =============================================================================
+go 1.27
+
+use (
+	./contracts/gen/go
+	./platform/go
+	./services/analytics
+	./services/inventory
+	./services/order
+)

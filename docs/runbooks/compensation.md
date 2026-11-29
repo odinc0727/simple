@@ -21,7 +21,7 @@
 
 ## 演练 1：支付失败 → 取消 → 释放预占 → 取消通知（compose 实测）
 
-`scripts/smoke.sh` 第 8 步自动执行（HMAC 签名的 `status=failed` 回调）；事后核对：
+`e2e/smoke.sh` 第 8 步自动执行（HMAC 签名的 `status=failed` 回调）；事后核对：
 
 ```console
 $ psql -c "select status from order_svc.orders where id='01a2140a-60ef-7a14-87a6-432e2b4f14d3'"

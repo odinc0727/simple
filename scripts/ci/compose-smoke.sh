@@ -32,8 +32,8 @@ on_exit() {
 trap on_exit EXIT
 
 step "build bRPC base images (C++ services FROM these)"
-docker build -q -t simple/brpc-base:1.18.0 docker/brpc-base
-docker build -q -t simple/brpc-otel-base:1.18.0-otel1.30.0 docker/brpc-otel-base
+docker build -q -t simple/brpc-base:1.18.0 platform/cpp/images/brpc-base
+docker build -q -t simple/brpc-otel-base:1.18.0-otel1.30.0 platform/cpp/images/brpc-otel-base
 
 if $fresh; then
   step "fresh: compose down -v"
@@ -43,8 +43,8 @@ fi
 step "compose up (scripts/compose-up.sh --profile obs)"
 scripts/compose-up.sh --profile obs
 
-step "REST/gRPC smoke";       scripts/smoke.sh
-step "GraphQL smoke";         scripts/smoke-graphql.sh
+step "REST/gRPC smoke";       e2e/smoke.sh
+step "GraphQL smoke";         e2e/smoke-graphql.sh
 step "DB invariants";         scripts/db-check.sh
-step "distributed tracing";   scripts/verify-tracing.sh
+step "distributed tracing";   e2e/verify-tracing.sh
 echo; echo "COMPOSE SMOKE OK"

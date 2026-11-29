@@ -4,7 +4,7 @@
 # 组件：Prometheus server + Alertmanager（子 chart alertmanager 2.5.2 / v0.35.1）+ kube-state-metrics（子 chart 9.1.0 / v2.20.0）
 # 告警规则：deploy/k8s/monitoring/alerts.yml → ConfigMap prometheus-alerts（scripts/k8s-up.sh 先于本 chart apply）
 #   → 挂载到 /etc/alerts.d，并由 configmap-reload 边车监视、变更后热加载
-# 告警通知：Alertmanager → webhook → monitoring/alert-sink（本地验证用接收端，见 tools/alert-sink/）
+# 告警通知：Alertmanager → webhook → monitoring/alert-sink（本地验证用接收端，见 deploy/alert-sink/）
 # 抓取方式：
 #   - kubernetes-pods：按 prometheus.io/* 注解发现。Istio 注入后注解被改写为 :15020/stats/prometheus，
 #     其中合并了 Envoy 指标与应用自身指标（enablePrometheusMerge）

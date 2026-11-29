@@ -1,6 +1,6 @@
 # =============================================================================
 # alert-sink：Alertmanager webhook 接收端（演练 / 本地验证用，非生产通知渠道）
-#   代码：tools/alert-sink/alert_sink.py（仅 Python 标准库，以 ConfigMap 挂载，直接用官方 python 镜像运行，无需构建）
+#   代码：deploy/alert-sink/alert_sink.py（仅 Python 标准库，以 ConfigMap 挂载，直接用官方 python 镜像运行，无需构建）
 #   接口：POST /alerts（Alertmanager webhook）  GET /alerts?alertname=&status=  GET /metrics  GET /healthz
 #   Alertmanager webhook 负载：https://prometheus.io/docs/alerting/latest/configuration/#webhook_config
 # =============================================================================

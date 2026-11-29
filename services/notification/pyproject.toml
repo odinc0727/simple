@@ -1,0 +1,12 @@
+# notification 服务的 Python 项目元数据（PEP 621）：https://packaging.python.org/en/latest/specifications/pyproject-toml/
+# 运行依赖以 requirements.txt 为准（精确固定版本，Dockerfile 安装）；这里声明项目与工具配置。
+[project]
+name = "notification"
+version = "0.1.0"
+description = "订单事件 → 通知（RabbitMQ 消费者，inbox 幂等，写 notification_svc）"
+requires-python = ">=3.15"
+
+# Ruff：继承仓库根目录的统一规则（行宽、规则集），本服务不单独放宽
+#   https://docs.astral.sh/ruff/configuration/#config-file-discovery
+[tool.ruff]
+extend = "../../ruff.toml"

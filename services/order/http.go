@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	orderv1 "simple/gen/go/simple/order/v1"
-	"simple/internal/platform"
+	orderv1 "simple/contracts/order/v1"
+	"simple/platform"
 
 	"go.opentelemetry.io/otel/trace"
 )

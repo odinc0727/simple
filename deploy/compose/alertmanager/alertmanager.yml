@@ -1,7 +1,7 @@
 # =============================================================================
 # Alertmanager 配置（compose 环境）。与 K8S 版（deploy/k8s/prometheus/values.yaml 的 alertmanager.config）保持一致
 #   配置文档：https://prometheus.io/docs/alerting/latest/configuration/
-#   接收端：alert-sink（tools/alert-sink/alert_sink.py），GET http://localhost:9096/alerts 查看收到的通知
+#   接收端：alert-sink（deploy/alert-sink/alert_sink.py），GET http://localhost:9096/alerts 查看收到的通知
 # 生产环境把 receiver 换成真实渠道（邮件 / Slack / PagerDuty / webhook 到工单系统），凭据放 Secret / *_file 引用
 # =============================================================================
 route:

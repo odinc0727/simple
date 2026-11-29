@@ -8,7 +8,7 @@ notification —— 订单通知服务（Python 3.15 + asyncio）
 “发送”对应通知（演示中只落库 + 打日志），
 并通过 ``notification_svc.inbox`` 实现幂等：同一 event_id 只处理一次。
 
-与 Go 服务共用同一套 RabbitMQ 拓扑约定（见 internal/platform/amqp.go）：
+与 Go 服务共用同一套 RabbitMQ 拓扑约定（见 platform/go/amqp.go）：
   交换机 ``simple.events``（topic），死信交换机 ``simple.events.dlx``，
   quorum 队列 + ``x-delivery-limit=5``，失败（basic.reject）超过次数后进入 ``<queue>.dlq``。
   队列参数必须与其他声明方完全一致，否则 RabbitMQ 返回 PRECONDITION_FAILED。
@@ -253,7 +253,7 @@ async def consume_once(state: State, stop: asyncio.Event) -> None:
         dlx = await channel.declare_exchange(DLX_EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
         queue = await channel.declare_queue(
             QUEUE, durable=True,
-            # x-dead-letter-routing-key=队列名：死信只进自己的 DLQ（原因见 internal/platform/amqp.go 文件头）
+            # x-dead-letter-routing-key=队列名：死信只进自己的 DLQ（原因见 platform/go/amqp.go 文件头）
             arguments={"x-queue-type": "quorum", "x-delivery-limit": 5, "x-dead-letter-exchange": DLX_EXCHANGE,
                        "x-dead-letter-routing-key": QUEUE},
         )

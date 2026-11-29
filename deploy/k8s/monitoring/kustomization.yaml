@@ -2,7 +2,7 @@
 # monitoring 命名空间中 Helm chart 之外的资源（scripts/k8s-up.sh 在安装 Prometheus chart 之前 apply）：
 #   - ConfigMap prometheus-alerts：告警规则 alerts.yml，由 chart 的 server.extraConfigmapMounts 挂到 /etc/alerts.d，
 #     configmap-reload 边车监视该目录，规则改动后 apply 即热加载（无需 helm upgrade）
-#   - alert-sink：Alertmanager webhook 接收端（tools/alert-sink/alert_sink.py），用于本地验证告警送达
+#   - alert-sink：Alertmanager webhook 接收端（deploy/alert-sink/alert_sink.py），用于本地验证告警送达
 # Kustomize configMapGenerator：https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/
 # 渲染需 --load-restrictor LoadRestrictionsNone（引用仓库根目录下的 tools/）
 # =============================================================================
@@ -20,4 +20,4 @@ configMapGenerator:
       disableNameSuffixHash: true
       labels: { app.kubernetes.io/part-of: simple }
   - name: alert-sink-script
-    files: [alert_sink.py=../../../tools/alert-sink/alert_sink.py]
+    files: [alert_sink.py=../../alert-sink/alert_sink.py]

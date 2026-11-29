@@ -18,7 +18,7 @@
 | `observability/` | 命名空间 `observability`（不注入 sidecar）：OTel Collector DaemonSet（OTLP + 采集 `/var/log/pods`）、Tempo、Loki、Grafana（预置数据源与“simple 总览”看板，复用 compose 配置） | https://opentelemetry.io/docs/collector/ |
 | `kafka/` | 命名空间 `kafka`（不注入 sidecar）：Strimzi 管理的 Kafka 4.3.2（KRaft，单个 broker+controller 节点池，5Gi PVC）、Kafka Exporter（消费组 lag）、KafkaTopic `simple.order-events`（6 分区）；`strimzi-values.yaml` 为 Operator 的 Helm 值 | https://strimzi.io/docs/operators/latest/deploying |
 | `components/kafka-analytics/` | Kustomize Component：analytics Deployment（Kafka 消费者，进网格）+ 给 order 加 `KAFKA_BROKERS` 打开 Kafka relay | https://kubectl.docs.kubernetes.io/guides/config_management/components/ |
-| `loadtest/` | 集群内 k6 Job（不注入 sidecar），经入口网关 → APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
+| `e2e/loadtest/` | 集群内 k6 Job（不注入 sidecar），经入口网关 → APISIX 压 GraphQL | https://grafana.com/docs/k6/latest/ |
 | `overlays/kind/` | 汇总 base / mesh（含 Gateway API 路由）/ gateway（含入口 Gateway）/ observability / kafka + kafka-analytics 组件，并打开 OTel（`OTEL_SDK_DISABLED=false`） | |
 | `demos/` | 故障演练清单：`pricing-faulty.yaml`（异常检测）、`pricing-slow.yaml`（超时）、`promotion-dead.yaml`（TCP consecutiveGatewayErrors）、`recommendation-tight-pool.yaml`（连接池溢出） | |
 
@@ -61,7 +61,7 @@ kind delete cluster --name simple         # 清理
 
 实测：
 ```bash
-GRAPHQL_URL=http://localhost:18080/graphql scripts/smoke-graphql.sh   # → GRAPHQL SMOKE OK（下单→支付→paid、RLS、风控拒单、taskStatus）
+GRAPHQL_URL=http://localhost:18080/graphql e2e/smoke-graphql.sh   # → GRAPHQL SMOKE OK（下单→支付→paid、RLS、风控拒单、taskStatus）
 WEB_URL=http://localhost:18080 npm --prefix services/web run e2e        # → E2E OK（无头 Chrome 走 APISIX）
 ```
 Prometheus 活动目标全部 `up`：apisix、bff、inventory、notification、order、payment-adapter、postgres、pricing×2、promotion、
@@ -99,13 +99,13 @@ Prometheus：`sum by (code)(apisix_http_status)` 可看到 200 / 429 / 503 计�
 `demos/pricing-faulty.yaml` 部署一个带 `app=pricing` 标签、对所有 gRPC 调用返回 503 的 nginx，与两个正常 pricing 一起进入负载均衡。
 
 ```bash
-kubectl apply -f deploy/k8s/demos/pricing-faulty.yaml
+kubectl apply -f e2e/drills/k8s/pricing-faulty.yaml
 kubectl -n simple port-forward deploy/order 18081:8080 &
 for i in $(seq 20); do curl -s -X POST localhost:18081/v1/orders -H "Idempotency-Key: od-$i-$RANDOM" \
   -d '{"customer_id":"019abb00-0000-7000-8000-000000000002","items":[{"product_id":"019abb00-0000-7000-8000-000000000105","quantity":1}],"ship_to":{"lon":120.1,"lat":30.2}}' >/dev/null; done
 kubectl -n simple exec deploy/order -c istio-proxy -- pilot-agent request GET stats | grep -E 'pricing.*(ejections_enforced_total|ejections_active|upstream_rq_retry)'
 kubectl -n simple exec deploy/order -c istio-proxy -- pilot-agent request GET clusters | grep 'pricing' | grep -E 'health_flags|rq_error'
-kubectl delete -f deploy/k8s/demos/pricing-faulty.yaml
+kubectl delete -f e2e/drills/k8s/pricing-faulty.yaml
 ```
 实测（20 单全部成功、无一降级）：
 ```
@@ -122,7 +122,7 @@ upstream_rq_retry: 5 / upstream_rq_retry_success: 5   # 命中坏实例的 5 次
 并区分是网格超时还是应用 deadline，临时把真 pricing 缩到 0、把 order 的 `PRICING_TIMEOUT` 调到 2s：
 
 ```bash
-kubectl apply -f deploy/k8s/demos/pricing-slow.yaml
+kubectl apply -f e2e/drills/k8s/pricing-slow.yaml
 kubectl -n simple scale deploy/pricing --replicas=0
 kubectl -n simple set env deploy/order PRICING_TIMEOUT=2s
 # 下单（同上）→ 实测 HTTP 201，"pricing_degraded": true，耗时 0.5–1.1s（order 应用内对 Quote 有一次重试）
@@ -131,7 +131,7 @@ kubectl -n simple logs deploy/order -c istio-proxy | grep PricingService
 kubectl -n simple logs deploy/order -c order | grep degrade
 #   "pricing unavailable, degrade to list price" err="rpc error: code = DeadlineExceeded ..."
 # 恢复
-kubectl delete -f deploy/k8s/demos/pricing-slow.yaml
+kubectl delete -f e2e/drills/k8s/pricing-slow.yaml
 kubectl -n simple scale deploy/pricing --replicas=2
 kubectl -n simple set env deploy/order PRICING_TIMEOUT=300ms
 ```
@@ -146,14 +146,14 @@ kubectl -n simple set env deploy/order PRICING_TIMEOUT=300ms
 `demos/promotion-dead.yaml`：一个带 `app=promotion` 标签、8002 端口无人监听的 Pod（健康检查走 nginx :8090），进入 promotion 负载均衡。
 
 ```bash
-kubectl apply -f deploy/k8s/demos/promotion-dead.yaml
+kubectl apply -f e2e/drills/k8s/promotion-dead.yaml
 # bRPC 客户端（pricing → promotion）是单条长连接，TCP 负载均衡只在建连时发生，所以用短连接制造新连接：
 kubectl -n simple exec deploy/pricing -c pricing -- sh -c 'for i in $(seq 1 30); do curl -s -o /dev/null -m1 http://promotion:8002/health; done'
 kubectl -n simple exec deploy/pricing -c istio-proxy -- pilot-agent request GET clusters | grep 'promotion.*8002.*health_flags'
 #   实测：坏端点 cx_connect_fail 5 次后 health_flags::/failed_outlier_check
 kubectl -n simple exec deploy/pricing -c istio-proxy -- pilot-agent request GET stats | grep promotion.*ejections_enforced_consecutive_gateway_failure
 #   实测：1
-kubectl delete -f deploy/k8s/demos/promotion-dead.yaml
+kubectl delete -f e2e/drills/k8s/promotion-dead.yaml
 ```
 2026-11-25（UTC-8）原样重跑：健康端点 `cx_connect_fail::0 health_flags::healthy`，坏端点 `cx_connect_fail::5`、
 `health_flags::/failed_outlier_check`，`ejections_enforced_consecutive_gateway_failure: 1`，与上面一致。
@@ -166,7 +166,7 @@ kubectl delete -f deploy/k8s/demos/promotion-dead.yaml
 `demos/recommendation-tight-pool.yaml` 把 recommendation 的 DestinationRule 改为 `http2MaxRequests: 1`、`http1MaxPendingRequests: 1`、`maxConnections: 1`。
 
 ```bash
-kubectl apply -f deploy/k8s/demos/recommendation-tight-pool.yaml
+kubectl apply -f e2e/drills/k8s/recommendation-tight-pool.yaml
 # 直接打 bff（port-forward 绕过 APISIX：网关按 IP 限流 20 rps/突发 10，60 并发会先被 429，看不到网格连接池效果）
 kubectl -n simple port-forward deploy/bff 14000:4000 &
 curl -s localhost:14000/metrics | grep 'bff_degraded_total{reason="recommendation_unavailable"'   # 记下起始值（首次降级前不存在该序列）
@@ -195,7 +195,7 @@ GRAPHQL_URL=http://localhost:18080/graphql \
 TEMPO_URL=http://localhost:13000/api/datasources/proxy/uid/tempo \
 LOKI_URL=http://localhost:13000/api/datasources/proxy/uid/loki \
 EXPECT=apisix,bff,order,inventory,notification,pricing,promotion,risk,recommendation,payment-adapter,analytics \
-scripts/verify-tracing.sh
+e2e/verify-tracing.sh
 #   实测：TRACING OK，11 个服务（含 apisix `POST /graphql`、C++ 与 C 服务、经 Kafka 的 analytics `process order.created`）在同一 trace；
 #   链路 apisix → bff → order → publish order.created → inventory/notification process order.created
 ```
@@ -278,7 +278,7 @@ kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
   promotion 是 baidu_std 私有协议，端口 `tcp`，`istioctl proxy-config listeners` 显示 `tcp_proxy` → 仍是 TCP 代理，没有路由，异常检测演练正常。
 
 **入口行为**（宿主机 `127.0.0.1:18080`，经 Gateway API 入口网关 → APISIX）：
-- 前端 200；GraphQL 200；`GRAPHQL SMOKE OK`；浏览器 e2e `E2E OK`；`scripts/verify-tracing.sh` → `TRACING OK`（apisix、bff、order、inventory、notification、pricing、promotion、risk、recommendation、payment-adapter、analytics 共 11 个服务在同一 trace）。
+- 前端 200；GraphQL 200；`GRAPHQL SMOKE OK`；浏览器 e2e `E2E OK`；`e2e/verify-tracing.sh` → `TRACING OK`（apisix、bff、order、inventory、notification、pricing、promotion、risk、recommendation、payment-adapter、analytics 共 11 个服务在同一 trace）。
 - 限流：100 请求 / 并发 50 → 44 × 200，56 × 429；`x-ratelimit-limit: 600` 头正常。key-auth：正确 key 100 × 200，错误 key 401。
 - APISIX 熔断（bff 缩到 0）：先 5 次 sidecar 的 `no healthy upstream`（503），随后 api-breaker 直接返回 `upstream circuit open`；恢复后 8/8 返回 200。
 - **迁移中发现并修复**：APISIX 在 sidecar 后面，所有请求的 `remote_addr` 都是 127.0.0.6，按 IP 的限流退化成全局限流。`config.yaml` 加了 `real_ip_header: X-Forwarded-For` +
@@ -295,8 +295,8 @@ kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
 
 **补测（此前只改了配置）**：`INVENTORY_TIMEOUT=2s` 在 order Deployment 里生效；CNPG 的 `shared_preload_libraries = pg_stat_statements,auto_explain`、`auto_explain.log_min_duration=200`、
 `sample_rate=0.1`、`pg_stat_statements` 已记录 3 万余次调用；把 `sample_rate` 临时调到 1 跑 250ms 的查询，Pod 日志里出现完整执行计划。
-`scripts/seed-load.sh --target k8s`：medium 数据集 COPY 71s（2 万商品 / 20.5 万客户 / 60 万订单）、校验、`VACUUM ANALYZE` 10s，`hot.json`（1 万客户样本）695 KB，`k6-hot` ConfigMap 创建成功；
-`scripts/reconcile.sh --target k8s` 是新加的 K8S 对账。副本 `postgres-2/3` 复制延迟 < 1ms，订单数一致。
+`e2e/seed/seed-load.sh --target k8s`：medium 数据集 COPY 71s（2 万商品 / 20.5 万客户 / 60 万订单）、校验、`VACUUM ANALYZE` 10s，`hot.json`（1 万客户样本）695 KB，`k6-hot` ConfigMap 创建成功；
+`e2e/reconcile.sh --target k8s` 是新加的 K8S 对账。副本 `postgres-2/3` 复制延迟 < 1ms，订单数一致。
 
 **压测与杀 Pod**（集群内 k6 Job，经入口网关 → APISIX，免限流消费者，300/s）：
 
@@ -312,7 +312,7 @@ kind 在 300/s 下没有资源问题（k6 `vus_max` 50）。杀 Pod 期间没有
 后补的专项演练见本节末尾“入口网关重试实证”。
 替换 Pod 3–4 秒内 Ready。强制删除时的 20 余个 dropped_iterations 是 k6 在该瞬间的发压延迟，不是失败。
 
-**入口网关重试实证**（`scripts/ingress-retry-drill.sh`，2026-11-27）：在一个 APISIX Pod 的网络命名空间里加 nftables 规则，对 15006（sidecar 入站端口）的新建 TCP 连接回 RST，
+**入口网关重试实证**（`e2e/drills/ingress-retry-drill.sh`，2026-11-27）：在一个 APISIX Pod 的网络命名空间里加 nftables 规则，对 15006（sidecar 入站端口）的新建 TCP 连接回 RST，
 入口网关看到的是 connect-failure，由 HTTPRoute 的 retry 换到另一个副本（Pod 仍 Ready，不会被摘除）。200 请求/s × 60s（只读 `{ __typename }`）：
 
 | 组 | 请求 | 失败 | `upstream_rq_retry` | `retry_success` | `retry_limit_exceeded` |

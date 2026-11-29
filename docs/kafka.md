@@ -32,7 +32,7 @@ PlaceOrder ──事务──> order_svc.orders + order_svc.outbox(id=UUIDv7, st
 | `db/migrations/0014_kafka_outbox_analytics.sql` | outbox / 归档表加 `kafka_published_at`；部分索引；`ops.v_outbox_kafka_status`；`ops.archive_published_outbox_v2`；`analytics_svc` |
 | `services/order/kafka_relay.go` | 批量读取未投递行 → `ProduceSync`（幂等生产者，acks=all，zstd）→ 同事务标记 |
 | `services/analytics/main.go` | 消费组、`BlockRebalanceOnPoll` + 手动提交位移、批事务、inbox 去重、OTel consumer span |
-| `internal/platform/kafka.go` | 主题常量、客户端公共参数、Kafka 头的 OTel carrier |
+| `platform/go/kafka.go` | 主题常量、客户端公共参数、Kafka 头的 OTel carrier |
 | `deploy/compose/compose.yaml` | `kafka`（单节点 broker+controller）、`kafka-init`（建主题）、`analytics`（:8086） |
 
 ## 为什么这样设计（取舍）
@@ -140,7 +140,7 @@ ROLLBACK;
 
 ### 6. 链路追踪（Tempo）
 
-`scripts/verify-tracing.sh` 现要求 10 个服务（含 analytics）都有 span：TRACING OK。同一 trace 中：
+`e2e/verify-tracing.sh` 现要求 10 个服务（含 analytics）都有 span：TRACING OK。同一 trace 中：
 
 ```text
 analytics:process order.created[kafka] <- order:publish order.created[kafka] <- order:OrderService/PlaceOrder <- bff:grpc PlaceOrder <- bff:POST

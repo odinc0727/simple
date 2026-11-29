@@ -1,0 +1,29 @@
+// =============================================================================
+// simple.promotion.v1 —— 促销规则服务契约
+// 实现方：services/promotion（C++26 + Apache bRPC）
+// 调用方：services/pricing（C++，使用 bRPC 原生 baidu_std 协议）
+//   baidu_std 协议说明：https://github.com/apache/brpc/blob/master/docs/cn/baidu_std.md
+//   bRPC 客户端：https://brpc.apache.org/docs/client/basics/
+// =============================================================================
+syntax = "proto3";
+
+package simple.promotion.v1;
+
+option go_package = "simple/contracts/promotion/v1;promotionv1";
+option cc_generic_services = true;
+
+message ApplyRequest {
+  string customer_id = 1;
+  int64 subtotal_cents = 2;     // 原价合计
+  int32 total_quantity = 3;     // 总件数
+}
+
+message ApplyResponse {
+  int64 discount_cents = 1;
+  repeated string applied_rules = 2;
+}
+
+service PromotionService {
+  // 根据订单原价与件数计算优惠。纯计算，幂等。
+  rpc Apply(ApplyRequest) returns (ApplyResponse);
+}

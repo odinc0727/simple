@@ -109,13 +109,13 @@
 | 维度 | 方案 |
 |---|---|
 | 指标 | Go：`prometheus/client_golang` `/metrics`；C++：bRPC 内置 `/brpc_metrics`（Prometheus 格式）；Python：`prometheus-client`；RabbitMQ：内置 prometheus 插件 `:15692`；PG：`postgres_exporter`。Prometheus 抓取，Grafana 看板 |
-| 链路追踪 | OpenTelemetry SDK（Go/Python/Node），OTLP → OpenTelemetry Collector → Tempo；`traceparent` 随 outbox 行落库、写入 AMQP 消息头，跨 MQ 串联；C payment-adapter 透传 traceparent 并写入日志；C++ bRPC 服务用 opentelemetry-cpp（`libs/cpp/simple_otel`，OTLP/HTTP）产生 SERVER / CLIENT span |
+| 链路追踪 | OpenTelemetry SDK（Go/Python/Node），OTLP → OpenTelemetry Collector → Tempo；`traceparent` 随 outbox 行落库、写入 AMQP 消息头，跨 MQ 串联；C payment-adapter 透传 traceparent 并写入日志；C++ bRPC 服务用 opentelemetry-cpp（`platform/cpp/simple_otel`，OTLP/HTTP）产生 SERVER / CLIENT span |
 | 日志 | 结构化 JSON 输出 stdout（Go slog / Python / Node / C 均为 JSON），带 `trace_id`、`span_id`；Docker json-file（带 compose 服务名标签）→ OTel Collector `file_log` 接收器解析 → Loki 原生 OTLP；Grafana Tempo↔Loki 双向跳转。（Promtail 已停止维护，故未采用） |
 | 健康检查 | 每个服务 `/healthz`（存活）与 `/readyz`（就绪：依赖 DB/MQ 可用）；gRPC Health Checking Protocol；compose `healthcheck` / K8S probes |
 | 优雅停机 | 捕获 SIGTERM → 停止接新请求 → 等待在途请求/消费完成 → 关闭连接池 |
 | 任务状态 | `ops.v_outbox_status`、`ops.v_inbox_status`、`ops.jobs`；order 服务 `/debug/outbox`；RabbitMQ 管理界面 `:15672` |
 | 线程转储 | Go：`/debug/pprof/goroutine?debug=2`；C++：bRPC 内置 `/threads`、`/bthreads`、`/hotspots`，以及 `scripts/threaddump.sh` 用 gdb/eu-stack 附加；C：同 gdb/eu-stack；Python：`py-spy dump` |
-| 压测 | k6（容器运行），脚本在 `loadtest/`，阈值写在脚本内；结果推送到 Prometheus remote write |
+| 压测 | k6（容器运行），脚本在 `e2e/loadtest/`，阈值写在脚本内；结果推送到 Prometheus remote write |
 
 ## 7. 部署
 
@@ -128,10 +128,10 @@
 simple/
 ├── docs/            PLAN.md、VERSIONS.md、架构与运维文档、runbooks/
 ├── proto/           所有 .proto 契约（gRPC / bRPC 共用）
-├── gen/go/          由 proto 生成的 Go 代码（scripts/gen-proto.sh）
-├── internal/platform/ Go 服务共用：日志、DB、AMQP、Kafka、Redis、追踪、运维 HTTP、优雅停机
-├── libs/cpp/        C++ bRPC 服务共用的 OpenTelemetry 封装（cmake/ 下是共用的 CMake 片段）
-├── db/migrations/   按序号执行的 SQL 迁移（含全部数据库特性）；db/seed/ 数据集校验与补货 SQL；db/tests/ 特性自检
+├── contracts/gen/go/          由 proto 生成的 Go 代码（scripts/gen-proto.sh）
+├── platform/go/ Go 服务共用：日志、DB、AMQP、Kafka、Redis、追踪、运维 HTTP、优雅停机
+├── platform/cpp/        C++ bRPC 服务共用的 OpenTelemetry 封装（cmake/ 下是共用的 CMake 片段）
+├── db/migrations/   按序号执行的 SQL 迁移（含全部数据库特性）；e2e/seed/sql/ 数据集校验与补货 SQL；db/tests/ 特性自检
 ├── docker/          公共基础镜像（brpc-base、brpc-otel-base、postgres、patroni）
 ├── services/
 │   ├── order/            Go
@@ -147,7 +147,7 @@ simple/
 ├── deploy/
 │   ├── compose/     docker compose 及 Prometheus/Grafana/OTel Collector/Tempo/Loki 配置
 │   └── k8s/         kind、Istio、Prometheus Helm values、Kustomize（base/mesh/gateway/overlays）
-├── loadtest/        k6 脚本（lib/hot.js 按真实数据集热度抽样）
+├── e2e/loadtest/        k6 脚本（lib/hot.js 按真实数据集热度抽样）
 ├── tools/           数据集生成器（seed/）、告警 webhook 接收端（alert-sink/）
 └── scripts/         部署、冒烟、演练、备份、对账、线程转储等脚本；ci/ 下是 CI 共用的检查
 ```
@@ -174,7 +174,7 @@ RabbitMQ Cluster Operator）；outbox/inbox 保留策略（db/migrations/0026_re
 
 仍未做：
 - Debezium CDC（整库变更）；Schema Registry
-- outbox/inbox 对账 API 与自动重放工具（目前是 scripts/reconcile.sh + scripts/dlq.sh）
+- outbox/inbox 对账 API 与自动重放工具（目前是 e2e/reconcile.sh + scripts/dlq.sh）
 - 多租户（`tenant_id` + RLS）
 - APISIX JWT 鉴权、金丝雀发布；Istio 流量镜像
 - KEDA 按队列长度 / Kafka 消费延迟扩缩容消费者

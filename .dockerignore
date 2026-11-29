@@ -7,8 +7,8 @@
 **/__pycache__
 .ruff_cache
 diagnostics/out
-loadtest/results
-loadtest/data
+e2e/loadtest/results
+e2e/loadtest/data
 backups
 **/.env
 **/.env.*

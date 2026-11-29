@@ -34,11 +34,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	inventoryv1 "simple/gen/go/simple/inventory/v1"
-	orderv1 "simple/gen/go/simple/order/v1"
-	pricingv1 "simple/gen/go/simple/pricing/v1"
-	riskv1 "simple/gen/go/simple/risk/v1"
-	"simple/internal/platform"
+	inventoryv1 "simple/contracts/inventory/v1"
+	orderv1 "simple/contracts/order/v1"
+	pricingv1 "simple/contracts/pricing/v1"
+	riskv1 "simple/contracts/risk/v1"
+	"simple/platform"
 )
 
 var (

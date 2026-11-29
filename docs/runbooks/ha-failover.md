@@ -7,15 +7,15 @@
 
 ```bash
 # compose（当前栈必须已经是健康的集群拓扑，含 obs profile，以便抓取重复投递指标）
-python3 scripts/ha-drill.py compose all          # 依次 pg / redis / rabbitmq / kafka，每项约 3 分钟
-python3 scripts/ha-drill.py compose redis        # 只演练一项
+python3 e2e/drills/ha-drill.py compose all          # 依次 pg / redis / rabbitmq / kafka，每项约 3 分钟
+python3 e2e/drills/ha-drill.py compose redis        # 只演练一项
 
 # K8S（kind 集群 simple 就绪后；与 compose 不要同时跑，本机内存不够）
-python3 scripts/ha-drill.py k8s all
+python3 e2e/drills/ha-drill.py k8s all
 ```
 
 参数：`--rate 20`（默认，每秒请求数）、`--duration 120`、`--kill-at 30`（负载开始后多少秒杀节点）、`--restore-after 45`。
-实现：`scripts/ha-drill.py`（流程与对账）、`scripts/ha_drill_k8s.py`（K8S 环境）、`loadtest/ha-drill.js`（80% `POST /v1/orders`，20% BFF 商品查询；每笔订单带唯一 `Idempotency-Key: drill-<run>-n`，请求超时 5s）。
+实现：`e2e/drills/ha-drill.py`（流程与对账）、`e2e/drills/ha_drill_k8s.py`（K8S 环境）、`e2e/loadtest/ha-drill.js`（80% `POST /v1/orders`，20% BFF 商品查询；每笔订单带唯一 `Idempotency-Key: drill-<run>-n`，请求超时 5s）。
 
 原始 JSON 与逐请求记录写到 `diagnostics/out/ha-drill-<env>-<run>/`（不提交）；每次结束还会把表格追加到 `diagnostics/out/ha-drill-<env>.md`。整理后的代表值记在下面。
 
@@ -32,7 +32,7 @@ python3 scripts/ha-drill.py k8s all
    排空后这四项应为 0。非 0 即消息丢失或消费者尚未追上（可再等一轮）。
 4. **重复投递**：各消费者指标 `inventory_events_consumed_total{result="duplicate"}`、`notification_events_consumed_total{result="duplicate"}`、`analytics_events_total{result="duplicate"}` 在演练前后的增量。这是 inbox 去重拦截的重复投递次数，业务效果不重复。compose 直查服务 `/metrics`；K8S 从 Prometheus（`localhost:19090`）汇总，读取前等待一个抓取周期。
 
-对应 SQL 见 `scripts/ha-drill.py` 中的 `reconcile_sql()`。
+对应 SQL 见 `e2e/drills/ha-drill.py` 中的 `reconcile_sql()`。
 
 ## compose 实测（2026-11-26，UTC+8，20 req/s，120s，第 30 秒杀节点）
 

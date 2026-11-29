@@ -8,6 +8,10 @@
 
 # ---- Go ----
 /services/*/bin/
+# 在服务目录里直接 go build 产出的同名二进制
+/services/order/order
+/services/inventory/inventory
+/services/analytics/analytics
 *.test
 *.out
 coverage.*
@@ -34,7 +38,7 @@ dist/
 .vite/
 
 # ---- 压测与诊断产物 ----
-/loadtest/results/
+/e2e/loadtest/results/
 /diagnostics/out/
 
 # ---- 本地生成的密钥（scripts/gen-secrets.py），绝不提交 ----
@@ -45,5 +49,5 @@ dist/
 # ---- 数据库备份（scripts/pg-backup.sh 输出，含业务数据，不入库）----
 /backups/
 
-# ---- 数据集（scripts/seed-load.sh 生成；生成器 tools/seed 入库，数据不入库）----
-/loadtest/data/
+# ---- 数据集（e2e/seed/seed-load.sh 生成；生成器 e2e/seed 入库，数据不入库）----
+/e2e/loadtest/data/

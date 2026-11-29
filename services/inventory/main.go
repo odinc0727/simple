@@ -30,8 +30,8 @@ import (
 
 	"google.golang.org/grpc"
 
-	inventoryv1 "simple/gen/go/simple/inventory/v1"
-	"simple/internal/platform"
+	inventoryv1 "simple/contracts/inventory/v1"
+	"simple/platform"
 )
 
 func main() {

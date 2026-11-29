@@ -31,7 +31,7 @@
 #include <bvar/bvar.h>
 #include <gflags/gflags.h>
 
-#include "simple_otel.h"   // OpenTelemetry SERVER/CLIENT span（libs/cpp/simple_otel）
+#include "simple_otel.h"   // OpenTelemetry SERVER/CLIENT span（platform/cpp/simple_otel）
 
 #include "simple/risk/v1/risk.pb.h"
 

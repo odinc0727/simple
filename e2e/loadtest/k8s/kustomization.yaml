@@ -1,0 +1,11 @@
+# 集群内 k6 压测：k6-job.yaml + 由 e2e/loadtest/graphql.js 生成的 ConfigMap k6-scripts（脚本与 compose 共用）。
+#   需要 --load-restrictor LoadRestrictionsNone（引用了 kustomization 目录之外的文件）
+# 文档：https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/configmapgenerator/
+#       docs/runbooks/load-testing.md
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: simple
+resources: [k6-job.yaml]
+configMapGenerator:
+  - name: k6-scripts
+    files: [graphql.js=../graphql.js, hot.js=../lib/hot.js]

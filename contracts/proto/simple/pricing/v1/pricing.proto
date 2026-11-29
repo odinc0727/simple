@@ -1,0 +1,43 @@
+// =============================================================================
+// simple.pricing.v1 —— 计价服务契约
+// 实现方：services/pricing（C++26 + Apache bRPC）
+// 调用方：services/order（Go，经 gRPC 协议调用 bRPC 服务端）
+//
+// bRPC 服务端在同一端口上同时支持 baidu_std、HTTP/JSON、h2/gRPC 等协议，
+// 因此 Go 的标准 gRPC 客户端可以直接调用：
+//   https://brpc.apache.org/docs/server/serve-grpc/
+//   https://github.com/apache/brpc/blob/master/docs/cn/http_service.md
+//   https://github.com/apache/brpc/blob/master/docs/en/http_derivatives.md （h2 / gRPC）
+// =============================================================================
+syntax = "proto3";
+
+package simple.pricing.v1;
+
+option go_package = "simple/contracts/pricing/v1;pricingv1";
+// 让 protoc 为 C++ 生成 google::protobuf::Service 基类，bRPC 必需。
+option cc_generic_services = true;
+
+// 一行待计价商品。
+message QuoteItem {
+  string product_id = 1;        // UUIDv7
+  int32 quantity = 2;           // 购买数量，> 0
+  int64 unit_price_cents = 3;   // 商品原价（分），由调用方从 catalog 读取
+}
+
+message QuoteRequest {
+  string customer_id = 1;       // UUIDv7，促销规则可按客户分层
+  repeated QuoteItem items = 2;
+}
+
+message QuoteResponse {
+  int64 subtotal_cents = 1;     // 原价合计
+  int64 discount_cents = 2;     // 优惠金额（>= 0）
+  int64 total_cents = 3;        // 应付 = subtotal - discount
+  repeated string applied_rules = 4; // 命中的促销规则编码
+  bool promotion_degraded = 5;  // promotion 不可用时为 true（已降级为无优惠）
+}
+
+service PricingService {
+  // 计算订单价格。幂等、无副作用，可安全重试。
+  rpc Quote(QuoteRequest) returns (QuoteResponse);
+}

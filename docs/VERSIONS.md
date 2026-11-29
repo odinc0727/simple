@@ -146,7 +146,7 @@ ingress-nginx 社区已停止维护。本项目从来没有用过 ingress-nginx 
 |---|---|---|---|
 | bRPC 依赖的 protobuf / gflags / leveldb（C++） | Debian trixie 发行版包（protobuf 3.21.x） | protobuf v36.2（https://github.com/protocolbuffers/protobuf/releases） | bRPC 1.18.0 以发行版 protobuf 为基准；新版 protobuf C++ 强依赖 abseil 且 API 有破坏性变更，混用会导致 bRPC 编译失败。待 bRPC 官方支持后升级。 |
 | C++ 编译器（bRPC 服务） | GCC 15.3 | GCC 16.2 | box 实测：GCC 16.2 编译的 bRPC 1.18.0 在并发 HTTP/gRPC 请求下崩溃（`bthread sched_to itself!`、`Over dereferenced VRefId`）；GCC 15.3 同样压力（400 并发请求）稳定。待 bRPC 修复后切回 16。 |
-| bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致（GCC 15 不受影响，补丁保留以便升级） libstdc++ `__int128` 特化重复定义（box 实测报错），见 docker/brpc-base/Dockerfile 注释 |
+| bRPC 编译选项 | 删除了 CMakeLists 中的 `__STRICT_ANSI__` 定义 | — | GCC 16 下该宏导致（GCC 15 不受影响，补丁保留以便升级） libstdc++ `__int128` 特化重复定义（box 实测报错），见 platform/cpp/images/brpc-base/Dockerfile 注释 |
 | Apache Kafka（仅 K8S） | 4.3.2（Strimzi 1.3.1 管理） | 4.4.0（compose 使用） | Strimzi 1.3.1（核实时最新）支持的最高 Kafka 为 4.3.2；等 Strimzi 支持 4.4 后把 `kafka.yaml` 的 version / metadataVersion 一起升级 |
 | librabbitmq（payment-adapter） | 0.15（Debian trixie） | 0.18.1 | 使用发行版包避免自行编译；用到的 API（confirm select、basic.publish、heartbeat）在 0.15 中均已提供 |
 | Istio 安装方式 | istioctl 1.32.0（IstioOperator 文件） | Helm chart | 官方 Helm 仓库索引与 OCI 仓库在核实时（2026-11-25）尚无 1.32.0 chart |

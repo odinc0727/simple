@@ -21,7 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	amqp "github.com/rabbitmq/amqp091-go"
 
-	"simple/internal/platform"
+	"simple/platform"
 )
 
 // paymentConsumer 消费 payment-adapter（C）发出的 payment.succeeded / payment.failed，

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery } from '@apollo/client/react';
 import { CombinedGraphQLErrors } from '@apollo/client/errors';
 import { getCustomerId, setCustomerId } from './apollo';
+import { isFinalStatus, yuan } from './format';
 import { CUSTOMERS, MY_ORDERS, ORDER, PLACE_ORDER, PRODUCTS, SIMULATE_PAYMENT, TASK_STATUS } from './queries';
 
 interface Customer { id: string; name: string; tier: string }
@@ -27,8 +28,6 @@ interface TaskStatus {
   jobs: { jobName: string; status: string; finishedAt: string | null; affected: number | null; detail: string | null }[];
 }
 
-const yuan = (cents: number) => `¥${(cents / 100).toFixed(2)}`;
-const FINAL = new Set(['paid', 'cancelled', 'completed']);
 const CITIES = { 上海: [121.47, 31.23], 北京: [116.4, 39.9], 深圳: [114.06, 22.54], 杭州: [120.16, 30.27] } as const;
 
 /** 从 Apollo 错误中取出 BFF 设置的 extensions.code */
@@ -164,7 +163,7 @@ function OrderDetail({ id }: { id: string }) {
   const [pay, { loading }] = useMutation(SIMULATE_PAYMENT);
   const o = data?.order;
   // 终态后停止轮询（paid / cancelled）
-  useEffect(() => { if (o && FINAL.has(o.status)) setPoll(0); else setPoll(1000); }, [o?.status]);
+  useEffect(() => { if (o && isFinalStatus(o.status)) setPoll(0); else setPoll(1000); }, [o?.status]);
 
   if (error) return <div className="card error">{errorText(error)}</div>;
   if (!o) return <div className="card">加载订单…</div>;

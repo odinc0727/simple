@@ -1,6 +1,6 @@
 # 压测（k6）
 
-脚本（`loadtest/`，k6 `grafana/k6:2.4.0`，constant-arrival-rate 开环模型，
+脚本（`e2e/loadtest/`，k6 `grafana/k6:2.4.0`，constant-arrival-rate 开环模型，
 https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/）：
 
 | 脚本 | 目标 | 流量 |
@@ -15,25 +15,25 @@ https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival
 
 ### 按真实数据集的热度抽样
 
-两份脚本都通过 `loadtest/lib/hot.js` 读取 `loadtest/data/hot.json`（k6 `SharedArray`，所有 VU 共享一份内存）：
+两份脚本都通过 `e2e/loadtest/lib/hot.js` 读取 `e2e/loadtest/data/hot.json`（k6 `SharedArray`，所有 VU 共享一份内存）：
 商品按历史销量加权（热卖品更常被买 / 被看）、客户按历史订单数加权（封顶 30，避开“每分钟 30 单”的业务配额）、
 收货地址用客户自己的城市坐标、搜索词取商品主体词（整词 + 末两字）。文件不存在时退回 0008 的固定种子（全新环境的冒烟可直接跑）。
 
 ```bash
-scripts/seed-load.sh                 # 生成并加载 medium 数据集（约 3 分钟），导出 loadtest/data/hot.json
-scripts/seed-restock.sh              # 多轮 300/s 压测前补货（否则约 5 轮后热卖 SKU 售罄，下单 409），并重新导出 hot.json
+e2e/seed/seed-load.sh                 # 生成并加载 medium 数据集（约 3 分钟），导出 e2e/loadtest/data/hot.json
+e2e/seed/seed-restock.sh              # 多轮 300/s 压测前补货（否则约 5 轮后热卖 SKU 售罄，下单 409），并重新导出 hot.json
 docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=300 -e DURATION=120s k6 run /scripts/order.js
 docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=100 -e DURATION=120s \
   -e BASE_URL=http://bff:4000 k6 run /scripts/graphql.js
-scripts/reconcile.sh "<压测开始时间>"   # 订单 / outbox / Kafka / 3 个 inbox / 预占 / 库存 / 重复通知逐项对账，最后输出 RECONCILE OK
+e2e/reconcile.sh "<压测开始时间>"   # 订单 / outbox / Kafka / 3 个 inbox / 预占 / 库存 / 重复通知逐项对账，最后输出 RECONCILE OK
 ```
 
 真实数据集上的实测（300/s × 120s 三轮，0 失败、对账全 0、Kafka lag 0）与慢查询取证见
 [docs/db-performance.md](../db-performance.md#6-回归全部修复后300s--120s)。
 
-K8S（CNPG）：`scripts/seed-load.sh --target k8s`、`scripts/seed-restock.sh --target k8s`（经 `kubectl exec` 到当前主库执行；
+K8S（CNPG）：`e2e/seed/seed-load.sh --target k8s`、`e2e/seed/seed-restock.sh --target k8s`（经 `kubectl exec` 到当前主库执行；
 K8S 导出 1 万个客户样本，使 hot.json 小于 ConfigMap 的 1 MiB 上限），然后
-`kubectl -n simple create configmap k6-hot --from-file=hot.json=loadtest/data/hot.json --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -`，
+`kubectl -n simple create configmap k6-hot --from-file=hot.json=e2e/loadtest/data/hot.json --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f -`，
 k6 Job 把它挂到 `/scripts/data`（`optional: true`，不存在时用固定种子）。K8S 路径已在 2026-11-27 实测：`seed-load.sh --target k8s`（COPY 71s、校验、VACUUM ANALYZE 10s）→ `seed-restock.sh --target k8s` → 创建 `k6-hot`（800 KB）。**ConfigMap 注解上限**：`kubectl apply` 的 client-side 模式会把整个对象写进 last-applied 注解（上限 256 KB）而报 `Too long`，上面的命令改用 `kubectl apply --server-side --force-conflicts -f -`（或首次直接 `kubectl create configmap`）。
 
 ## compose（实测）
@@ -79,7 +79,7 @@ $ docker compose -f deploy/compose/compose.yaml --profile load run --rm -e RATE=
 运行 Job：
 
 ```console
-$ kustomize build --load-restrictor LoadRestrictionsNone deploy/k8s/loadtest | kubectl apply -f -
+$ kustomize build --load-restrictor LoadRestrictionsNone e2e/loadtest/k8s | kubectl apply -f -
 $ kubectl -n simple logs -f job/k6-graphql
   █ THRESHOLDS
     http_req_duration{op:placeOrder}   ✓ 'p(95)<500' p(95)=24.08ms
@@ -93,7 +93,7 @@ $ kubectl -n simple logs -f job/k6-graphql
 $ kubectl -n simple delete job k6-graphql      # 重跑前删除（Job 不可变）
 ```
 
-（`--load-restrictor LoadRestrictionsNone`：Job 通过 configMapGenerator 引用仓库根目录 `loadtest/graphql.js`，
+（`--load-restrictor LoadRestrictionsNone`：Job 通过 configMapGenerator 引用仓库根目录 `e2e/loadtest/graphql.js`，
 默认的 kustomize 安全限制不允许引用 kustomization 目录之外的文件。）
 
 Job 的 Pod 设置 `sidecar.istio.io/inject: "false"`：压测客户端不进网格，避免 sidecar 占用 CPU 干扰结果、
@@ -103,7 +103,7 @@ Job 的 Pod 设置 `sidecar.istio.io/inject: "false"`：压测客户端不进网
 
 | 场景（集群内 k6 Job，经入口网关） | 结果 |
 | --- | --- |
-| 混合 `RATE=300` × 120s（约 30 单/秒） | 44224 请求 0 失败，36001 次迭代（300.0/s），p95 15.03ms，placeOrder p95 31.64ms；3599 单，`scripts/reconcile.sh --target k8s` → RECONCILE OK |
+| 混合 `RATE=300` × 120s（约 30 单/秒） | 44224 请求 0 失败，36001 次迭代（300.0/s），p95 15.03ms，placeOrder p95 31.64ms；3599 单，`e2e/reconcile.sh --target k8s` → RECONCILE OK |
 | 纯下单 `WRITE_RATIO=1 RATE=60` × 60s | 3601 单 0 失败，placeOrder p95 35.27ms |
 | 纯下单 `RATE=100` × 60s | 6001 单 0 失败，placeOrder p95 35.81ms |
 | 纯下单 `RATE=150` × 60s（order 已扩到 3、inventory 2→3、bff 3） | 14.2% 检查失败（349 个 HTTP 失败 + 857 个业务错误），丢弃 515 次迭代，placeOrder p95 3.01s |
@@ -122,4 +122,4 @@ Job 的 Pod 设置 `sidecar.istio.io/inject: "false"`：压测客户端不进网
 - `outbox_oldest_pending_age_seconds`：压测时应保持在秒级，持续增长说明 relay / broker 跟不上；
 - RabbitMQ 队列深度：`scripts/dlq.sh list`（consumers 与 messages）；
 - Envoy：`kubectl exec <pod> -c istio-proxy -- pilot-agent request GET stats | grep -E 'overflow|outlier'`；
-- 压测后跑一次 `scripts/smoke.sh` 确认功能正常。
+- 压测后跑一次 `e2e/smoke.sh` 确认功能正常。

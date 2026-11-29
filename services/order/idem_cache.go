@@ -23,7 +23,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/redis/go-redis/v9"
 
-	"simple/internal/platform"
+	"simple/platform"
 )
 
 var idemCacheOps = promauto.NewCounterVec(prometheus.CounterOpts{

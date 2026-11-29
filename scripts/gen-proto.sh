@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 在容器中从 proto/ 生成 Go 代码到 gen/go/（不依赖宿主机安装 protoc / Go）
+# 在容器中从 proto/ 生成 Go 代码到 contracts/gen/go/（不依赖宿主机安装 protoc / Go）
 #
 # 用法：scripts/gen-proto.sh
 # 依赖：docker（https://docs.docker.com/engine/）
@@ -21,7 +21,7 @@ docker run --rm -v "$ROOT":/src -w /src "$GO_IMAGE" bash -euo pipefail -c "
   apt-get update -qq && apt-get install -y -qq protobuf-compiler >/dev/null
   go install google.golang.org/protobuf/cmd/protoc-gen-go@${PROTOC_GEN_GO}
   go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@${PROTOC_GEN_GO_GRPC}
-  rm -rf gen/go && mkdir -p gen/go
+  rm -rf contracts/gen/go && mkdir -p contracts/gen/go
   protoc -I proto \
     --go_out=. --go_opt=module=simple \
     --go-grpc_out=. --go-grpc_opt=module=simple \

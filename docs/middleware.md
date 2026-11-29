@@ -84,7 +84,7 @@ compose 与 K8S（kind，1 控制面 + 3 worker）列均为 2026-11-26（Asia/Sh
 
 宿主机入口（均经 HAProxy，绑定 127.0.0.1）：`5432` 主库、`5433` 只读、`5672` AMQP、`15672` 管理界面、`8404` HAProxy `/stats` 与 `/metrics`。Kafka 外部端口 `29092` / `29093` / `29094`。Redis 不映射到宿主机。
 
-运维探活不要写死 `postgres` / `rabbitmq` / `kafka` 容器名，用 `scripts/lib/compose-ha.sh`（`pg_leader`、`pg_exec`、`rmq_exec`、`kafka_exec`、`redis_cli`）。备份：`scripts/pg-backup.sh backup|restore-check`，见 [runbooks/backup-restore.md](runbooks/backup-restore.md)。故障演练：`python3 scripts/ha-drill.py compose all`，代表值见 [runbooks/ha-failover.md](runbooks/ha-failover.md)。
+运维探活不要写死 `postgres` / `rabbitmq` / `kafka` 容器名，用 `scripts/lib/compose-ha.sh`（`pg_leader`、`pg_exec`、`rmq_exec`、`kafka_exec`、`redis_cli`）。备份：`scripts/pg-backup.sh backup|restore-check`，见 [runbooks/backup-restore.md](runbooks/backup-restore.md)。故障演练：`python3 e2e/drills/ha-drill.py compose all`，代表值见 [runbooks/ha-failover.md](runbooks/ha-failover.md)。
 
 看板「simple 高可用集群」（uid `simple-ha`）同时用于 compose 与 K8S。
 
@@ -100,7 +100,7 @@ K8S 侧实际采用的 request（2026-11-26 部署时未再下调，3 worker + �
 
 | 现象（修复前，实测） | 原因 | 修复 | 修复后验证（2026-11-26 UTC） |
 | --- | --- | --- | --- |
-| PostgreSQL 重启后第一次支付回调返回 503，K8S GraphQL smoke 失败一次 | payment-adapter 每线程长连接已被对端关闭，`PQstatus` 要到下一次使用失败才变为 `CONNECTION_BAD` | 连接丢失时重连并重试一次（`record_payment` 按渠道流水号幂等） | compose 重启当时的库容器后 `scripts/smoke.sh` 一次通过（01:44:47）；K8S 删除当时的 `postgres-0` 后 smoke-graphql 一次通过（01:45:58）。集群化之后的切换数字见 [ha-failover.md](runbooks/ha-failover.md) |
+| PostgreSQL 重启后第一次支付回调返回 503，K8S GraphQL smoke 失败一次 | payment-adapter 每线程长连接已被对端关闭，`PQstatus` 要到下一次使用失败才变为 `CONNECTION_BAD` | 连接丢失时重连并重试一次（`record_payment` 按渠道流水号幂等） | compose 重启当时的库容器后 `e2e/smoke.sh` 一次通过（01:44:47）；K8S 删除当时的 `postgres-0` 后 smoke-graphql 一次通过（01:45:58）。集群化之后的切换数字见 [ha-failover.md](runbooks/ha-failover.md) |
 | 同上，payment outbox 1 条事件一直 pending，订单停在 created | relay 线程阻塞在 `PQconnectdb`：数据库容器换 IP，libpq 默认无连接超时 | `pg_connect()`：`connect_timeout=5` + TCP keepalive（`PQconnectdbParams`） | 同上，支付事件正常投递、订单 paid |
 | 推荐接口在 PostgreSQL 重启后返回 500（每条池连接失败一次） | recommendation 连接池同样问题 | 连接超时 / keepalive + 失败时 `PQreset` 并重试一次只读查询；新指标 `recommendation_pg_reconnects_total` | 重启后 5 次请求全部 200，重连计数 1 |
 | compose 中 bff 重建后前端 `/graphql` 持续 502 | nginx 只在启动时解析 `bff` 一次，仍连旧 IP | upstream `server … resolve` + `resolver`（来自容器 resolv.conf；K8S 用全限定名） | 强制重建 bff 后浏览器 e2e 通过（compose 与 K8S） |

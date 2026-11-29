@@ -9,7 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"simple/internal/platform"
+	"simple/platform"
 )
 
 // memKV：内存版 kv；fail=true 时所有操作返回连接错误（模拟 Redis 宕机）。

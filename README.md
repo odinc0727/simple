@@ -25,8 +25,8 @@ Docker Compose（开发，无网关）· kind + Istio + Gateway API + APISIX（�
 
 ```bash
 # 1) 构建 bRPC 基础镜像（首次约 3–5 分钟）+ 叠加 opentelemetry-cpp 1.30.0（C++ 服务 server span）
-docker build -t simple/brpc-base:1.18.0 docker/brpc-base
-docker build -t simple/brpc-otel-base:1.18.0-otel1.30.0 docker/brpc-otel-base
+docker build -t simple/brpc-base:1.18.0 platform/cpp/images/brpc-base
+docker build -t simple/brpc-otel-base:1.18.0-otel1.30.0 platform/cpp/images/brpc-otel-base
 
 # 2) 启动全部服务（含数据库迁移）+ 可观测性。脚本先运行 scripts/gen-secrets.py 生成本地密钥
 #    （deploy/compose/.env，不提交；仓库中没有任何明文密码，见 docs/secrets.md），再 docker compose up -d --build --wait
@@ -38,23 +38,23 @@ scripts/db-check.sh
 
 # 4) 端到端冒烟测试（下单 → 计价 → 预占 → outbox → RabbitMQ → 消费确认 → 幂等
 #    → 支付回调(C) → paid/cancelled → 通知；风控拒单；相似商品推荐）
-scripts/smoke.sh
-scripts/smoke-graphql.sh                       # 经 BFF 的 GraphQL 冒烟（RLS、风控、taskStatus）
+e2e/smoke.sh
+e2e/smoke-graphql.sh                       # 经 BFF 的 GraphQL 冒烟（RLS、风控、taskStatus）
 WEB_URL=http://localhost:8088 npm --prefix services/web ci && npm --prefix services/web run e2e   # 浏览器 e2e（需本机 Chrome）
 
 # 5) 可观测性（Prometheus :9090，Grafana :3000 匿名只读 / admin 密码见 .env 的 GRAFANA_ADMIN_PASSWORD，
 #    看板“simple 总览”；OTel Collector :4317/:4318 → Tempo :3200（链路）/ Loki :3100（日志，按 trace_id 关联））
 #    第 2 步没带 obs 时，之后再运行 scripts/compose-up.sh --profile obs 即可：OTEL_SDK_DISABLED 由 true 变 false，
 #    Compose 重建业务服务，且按 depends_on 先起 Collector（原因见 compose.yaml 头部“启动顺序”）
-scripts/verify-tracing.sh   # 一次下单+支付，断言 10 个服务（含 C/C++、analytics）都在同一 trace 中有 span
+e2e/verify-tracing.sh   # 一次下单+支付，断言 10 个服务（含 C/C++、analytics）都在同一 trace 中有 span
 
 # 6) 压测（k6 容器）
 docker compose -f deploy/compose/compose.yaml --profile load run --rm k6 run -e RATE=100 -e DURATION=30s /scripts/order.js
 
 # 6b) 真实规模数据集（可选，默认 medium：2 万 SKU / 20 万客户 / 60 万历史订单，固定种子可复现；生成文件不入库）
 #     生成 + COPY 加载 + 一致性校验 + VACUUM ANALYZE + 导出 k6 热度样本，medium 首次约 3 分钟；只能加载到全新数据库
-scripts/seed-load.sh                       # --scale small|medium|large  --end 2026-11-26T11:00:00Z（同一 --end 数据相同）
-scripts/seed-restock.sh                    # 多轮高压测试前补热卖品库存并重新导出 loadtest/data/hot.json
+e2e/seed/seed-load.sh                       # --scale small|medium|large  --end 2026-11-26T11:00:00Z（同一 --end 数据相同）
+e2e/seed/seed-restock.sh                    # 多轮高压测试前补热卖品库存并重新导出 e2e/loadtest/data/hot.json
 #     K8S（CNPG）：同样两条命令加 --target k8s，再把 hot.json 建成 ConfigMap k6-hot，见 docs/runbooks/load-testing.md
 
 # 7) Kubernetes（kind + Istio + APISIX + Prometheus），详见 deploy/k8s/README.md
@@ -86,7 +86,7 @@ scripts/k8s-up.sh        # 前端 localhost:18080，GraphQL localhost:18080/grap
 | haproxy | HAProxy 3.4.8 | 8404（`/stats`、`/metrics`） | 也映射 5432 / 5433 / 5672 / 15672（见上） |
 | prometheus | Prometheus 3.16 | 9090 | 告警规则 `deploy/compose/prometheus/alerts.yml`（与 K8S 同源，`scripts/ci/check-alerts.sh` 校验） |
 | alertmanager | Alertmanager 0.35.1 | 9093 | 分组 / 抑制 / 恢复通知 → alert-sink |
-| alert-sink | Python 3.15（标准库） | 9096→8080 | 本地 webhook 接收器：`curl localhost:9096/alerts` 查看收到的告警通知（[tools/alert-sink](tools/alert-sink/alert_sink.py)） |
+| alert-sink | Python 3.15（标准库） | 9096→8080 | 本地 webhook 接收器：`curl localhost:9096/alerts` 查看收到的告警通知（[deploy/alert-sink](deploy/alert-sink/alert_sink.py)） |
 | postgres-exporter / kafka-exporter | — | 9187 / 9308（仅容器网络） | PG（最小权限角色 `postgres_exporter`，`pg_monitor`）与 Kafka 消费组 lag 指标 |
 
 ## 架构（compose 数据层集群）
@@ -193,7 +193,7 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 | Job | 脚本 | 内容 |
 |---|---|---|
 | lint | `scripts/ci/lint.sh`、`scripts/ci/check-alerts.sh` | gofmt、go vet；ruff（[`ruff.toml`](ruff.toml)）；shellcheck；actionlint；bff / web `tsc --noEmit`；kustomize 渲染全部 K8S 入口；Markdown 相对链接 / 锚点（`scripts/check-links.py --offline`）；promtool 规则检查与单元测试、amtool 配置检查、compose / K8S 告警规则同步、runbook 锚点 |
-| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`internal/platform`、`services/order`）；`scripts/tests`（gen-secrets、数据集生成器：类目与 0023 一致 / UUIDv7 / 可复现 / 文件内外键）；`tools/alert-sink`；notification 日志格式；bff 配置与 LIKE 转义（`node --test`） |
+| unit | `scripts/ci/unit.sh` | `go test -race ./...`（`platform/go`、`services/order`）；`scripts/tests`（gen-secrets、数据集生成器：类目与 0023 一致 / UUIDv7 / 可复现 / 文件内外键）；`deploy/alert-sink`；notification 日志格式；bff 配置与 LIKE 转义（`node --test`） |
 | compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建 bRPC 基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ smoke、GraphQL smoke、db-check、verify-tracing；失败时打印容器状态与日志 |
 
 本地验证：直接运行上述脚本；或用 [act](https://nektosact.com/) 跑 lint / unit
@@ -206,9 +206,9 @@ compose-smoke 依赖宿主机端口（localhost:8080 等），在 act 的 job �
 | 里程碑 | 状态 |
 |---|---|
 | M1 骨架 / 文档 / 数据库迁移 / compose(PG+RabbitMQ) | ✅ 已完成并验证（`scripts/db-check.sh`） |
-| M2 order + inventory(Go) + pricing/promotion(C++ bRPC) + outbox→RabbitMQ | ✅ 已完成并验证（`scripts/smoke.sh`、k6 500 单/秒 20s 无错误） |
-| M3 notification(Python)、payment-adapter(C)、risk/recommendation(C++) | ✅ 已完成并验证（`scripts/smoke.sh` 步骤 1–10） |
-| M4 BFF(Node/TS GraphQL) + web(React) | ✅ 已完成并验证（`scripts/smoke-graphql.sh`、浏览器 e2e） |
+| M2 order + inventory(Go) + pricing/promotion(C++ bRPC) + outbox→RabbitMQ | ✅ 已完成并验证（`e2e/smoke.sh`、k6 500 单/秒 20s 无错误） |
+| M3 notification(Python)、payment-adapter(C)、risk/recommendation(C++) | ✅ 已完成并验证（`e2e/smoke.sh` 步骤 1–10） |
+| M4 BFF(Node/TS GraphQL) + web(React) | ✅ 已完成并验证（`e2e/smoke-graphql.sh`、浏览器 e2e） |
 | M5 可观测性 | ✅ Prometheus + Grafana + 告警 + OTel 链路（Tempo）+ Loki 日志；C++（opentelemetry-cpp 1.30.0）与 C（手写 W3C + OTLP/HTTP JSON）服务均有 server span；compose 与 kind 均验证 |
 | M6 kind + Istio + APISIX | ✅ 已部署并验证限流、网关熔断、异常检测（含 consecutiveGatewayErrors）、连接池溢出、重试、超时；集群内 Collector/Tempo/Loki/Grafana |
 | M7 故障演练手册 | ✅ [docs/runbooks/](docs/runbooks/README.md)：线程转储（compose + kubectl debug）、outbox 积压 / DLQ、补偿、压测（集群内 k6 + APISIX 免限流消费者）、[数据层故障转移](docs/runbooks/ha-failover.md)（compose 与 kind 3 worker 均已实测） |

@@ -1,35 +1,50 @@
 #!/usr/bin/env bash
 # =============================================================================
-# CI 单元测试（本地与 GitHub Actions 共用；只依赖 docker）
+# 全仓单元 / 组件测试（本地与 .github/workflows/platform.yml 共用；只依赖 docker）
 #   用法：scripts/ci/unit.sh
-#   Go：           go test -race ./...（internal/platform、services/order）   https://go.dev/doc/articles/race_detector
-#   Python：       scripts/tests（gen-secrets.py，标准库 unittest）、tools/alert-sink（告警 webhook 接收端）
-#                  services/notification/tests（在 simple/notification:dev 镜像内，依赖与生产一致；镜像不存在则先构建）
-#   Node / TS：    services/bff/test（node:test + 原生类型擦除）
+# 服务：依次调用 services/<name>/ci.sh test（每个服务在自己的目录里、只依赖自己声明的依赖运行；
+#       各服务的 CI workflow 只跑自己的那一份）：
+#   Go（order / inventory / analytics）go test -race；C++（pricing / promotion / risk / recommendation）与
+#   C（payment-adapter）在 Dockerfile 的 test 阶段做黑盒组件测试；notification unittest；bff / web node --test。
+# 不属于任何服务的部分：
+#   platform/go          go test -race（GOWORK=off）
+#   platform/db          迁移执行器测试（全新库 + 旧库升级，见 platform/db/test-migrations.sh；需要 docker）
+#   scripts/tests        gen-secrets.py（标准库 unittest）
+#   e2e/seed             数据集生成器（类目与 catalog 迁移一致 / UUIDv7 / 可复现 / 文件内外键）
+#   deploy/alert-sink    告警 webhook 接收端
 # =============================================================================
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-U=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
+PY=python:3.15.2-slim-trixie
+U=(--user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1)
 step() { printf '\n==> %s\n' "$*"; }
 
-step "Go: go test -race"
-# -race 需要 cgo（golang 官方镜像自带 gcc）
-docker run --rm -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache -e GOFLAGS=-mod=mod -e CGO_ENABLED=1 \
-  -v simple-ci-gomod:/tmp/gomod -v "$ROOT":/src -w /src golang:1.27.4-trixie go test -race -count=1 ./...
+step "services: services/<name>/ci.sh test"
+for svc in services/*/; do
+  "${svc}ci.sh" test
+done
+
+step "platform/go: go test -race"
+docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=1 -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache \
+  -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache -v "$ROOT":/repo:ro -w /repo/platform/go golang:1.27.4-trixie \
+  go test -race -count=1 ./...
+if [[ -d platform/db/maintenance ]]; then
+  docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=1 -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache \
+    -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache -v "$ROOT":/repo:ro -w /repo/platform/db/maintenance golang:1.27.4-trixie \
+    go test -race -count=1 ./...
+fi
+
+if [[ -x platform/db/test-migrations.sh ]]; then
+  step "platform/db: migrations (fresh database + upgrade from legacy 0026)"
+  platform/db/test-migrations.sh
+fi
 
 step "Python: scripts/tests"
-docker run --rm "${U[@]}" -v "$ROOT":/src -w /src python:3.15.2-slim-trixie python -m unittest discover -s scripts/tests -v
-
-step "Python: tools/alert-sink"
-docker run --rm "${U[@]}" -e PYTHONDONTWRITEBYTECODE=1 -v "$ROOT":/src -w /src python:3.15.2-slim-trixie python -m unittest discover -s tools/alert-sink -v
-
-step "Python: services/notification/tests"
-docker image inspect simple/notification:dev >/dev/null 2>&1 || docker build -q -t simple/notification:dev services/notification >/dev/null
-# 挂载当前源码覆盖镜像里的副本：测的是工作区代码，镜像只提供依赖
-docker run --rm -v "$ROOT/services/notification/notification":/app/notification:ro -v "$ROOT/services/notification/tests":/app/tests:ro simple/notification:dev python -m unittest discover -s tests -v
-
-step "Node: services/bff/test"
-docker run --rm "${U[@]}" -v "$ROOT/services/bff":/app -w /app node:26.13.1-trixie-slim node --test test/
+docker run --rm "${U[@]}" -v "$ROOT":/src -w /src "$PY" python -m unittest discover -s scripts/tests -v
+step "Python: e2e/seed"
+docker run --rm "${U[@]}" -v "$ROOT":/src -w /src "$PY" python -m unittest discover -s e2e/seed -p 'test_*.py' -v
+step "Python: deploy/alert-sink"
+docker run --rm "${U[@]}" -v "$ROOT":/src -w /src "$PY" python -m unittest discover -s deploy/alert-sink -v
 
 echo; echo "UNIT OK"

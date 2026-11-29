@@ -1,7 +1,7 @@
 # 告警处置手册（Alerts）
 
 告警规则：K8S `deploy/k8s/monitoring/alerts.yml`，compose `deploy/compose/prometheus/alerts.yml`（同名分组的告警名两边一致，
-`scripts/ci/check-alerts.sh` 校验）。通知链路：Prometheus → Alertmanager → webhook → `alert-sink`（本地接收端，`tools/alert-sink/`）。
+`scripts/ci/check-alerts.sh` 校验）。通知链路：Prometheus → Alertmanager → webhook → `alert-sink`（本地接收端，`deploy/alert-sink/`）。
 每条告警的 `annotations.runbook` 指向本文同名小节。
 
 | 入口 | compose | K8S（kind） |
@@ -16,7 +16,7 @@ Alertmanager https://prometheus.io/docs/alerting/latest/alertmanager/ ，
 静默 `amtool silence add` https://github.com/prometheus/alertmanager#amtool 。
 
 严重级别：**critical** 影响下单或可能丢数据，立即处理；**warning** 退化 / 积压；**info** 提示。
-演练脚本：`scripts/alerts-drill.sh {compose|k8s}`（见文末“演练记录”）。
+演练脚本：`e2e/drills/alerts-drill.sh {compose|k8s}`（见文末“演练记录”）。
 
 ---
 
@@ -325,7 +325,7 @@ Tempo 或 Loki 不可用：链路 / 日志查询失效，但不影响业务。�
 
 ## 演练记录
 
-`scripts/alerts-drill.sh` 注入三类故障，并在 alert-sink 收到的通知中按 `startsAt ≥ 注入时刻` 匹配 firing、
+`e2e/drills/alerts-drill.sh` 注入三类故障，并在 alert-sink 收到的通知中按 `startsAt ≥ 注入时刻` 匹配 firing、
 按同一指纹（fingerprint + startsAt）匹配 resolved，两者都收到才算通过（任一超时脚本退出非 0）。
 “收到用时”从注入（或恢复）动作完成算起，包含 `for:` 等待、抓取 / 评估间隔（15s）与 Alertmanager `group_wait`（10s）/ `group_interval`（30s）。
 
