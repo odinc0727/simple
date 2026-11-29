@@ -4,6 +4,7 @@
 // 每个服务的 go.mod 里已经用 replace 指向 contracts/gen/go 与 platform/go，所以：
 //   - 不用 go.work 也能在服务目录下独立 build / test（CI 用 GOWORK=off 验证这一点）；
 //   - go.work 只是开发便利，不参与镜像构建（Dockerfile 里 GOWORK=off）。
+//   - 工作区模式下 go / gopls 会在旁边生成 go.work.sum，它已在 .gitignore 里忽略，不要提交。
 // =============================================================================
 go 1.27
 

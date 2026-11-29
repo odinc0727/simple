@@ -15,6 +15,13 @@
 *.test
 *.out
 coverage.*
+# Go 工作区校验和文件：go / gopls 在工作区模式（go.work）下自动生成，不入库。
+#   - go.work 只是 IDE 便利；CI 与 Docker 一律 GOWORK=off，各 module 的 go.sum 才是权威校验和；
+#   - 它的内容取决于本机跑过哪些命令（实测 `go list -m all` 写 61 行，再跑 `go mod download all`
+#     变 124 行），入库只会在不同机器 / 编辑器之间来回抖动。
+#   https://go.dev/ref/mod#go-work-file   https://go.dev/ref/mod#workspaces
+#   https://github.com/golang/go/issues/51941   https://github.com/github/gitignore/blob/main/Go.gitignore
+go.work.sum
 
 # ---- C / C++（CMake 构建目录统一叫 _build，避免与 build/ 等通用名混淆）----
 _build/
