@@ -10,8 +10,9 @@
 //     5. 第 4 步失败 → 补偿：调用 inventory.Release 释放预占（预占自带 TTL 作为最终兜底）
 //   - Outbox relay：把 order_svc.outbox 中的事件可靠投递到 RabbitMQ（publisher confirms）
 //   - Kafka relay（M8，可选）：同一 outbox 再投递一份到 Kafka 主题 simple.order-events（分析 / CDC 旁路）
-//   - 运维任务：定期归档已投递的 outbox 行（CALL ops.archive_published_outbox_v2）
-//   - 保留策略：定期 CALL ops.run_retention（payment outbox 归档、inbox / ops.jobs 清理、归档分区增删，见 retention.go）
+//   - 运维任务：定期归档已投递的 outbox 行（CALL order_svc.archive_published_outbox，归档表 order_svc.outbox_archive 归本服务所有）
+//   - 保留策略（inbox / ops.jobs 清理、分区增删、payment outbox 归档）不再由本服务执行，改由平台维护进程
+//     platform/db/maintenance 按 ops.*_registry 统一执行（见 docs/architecture.md）
 //   - 消费 payment.succeeded / payment.failed（来自 C 语言 payment-adapter），推进订单 paid / cancelled
 //
 // 端口：
@@ -138,7 +139,6 @@ func main() {
 			relay.Run,
 			relay.RunBacklogGauge,
 			func(ctx context.Context) { runArchiveJob(ctx, pool, time.Minute, kr != nil) },
-			func(ctx context.Context) { runRetentionJob(ctx, pool, time.Minute) },
 			func(ctx context.Context) {
 				broker.Consume(ctx, "order.payment-events", []string{"payment.succeeded", "payment.failed"}, 32, 4,
 					(&paymentConsumer{db: pool}).Handle)

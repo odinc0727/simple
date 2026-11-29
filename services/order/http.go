@@ -78,7 +78,7 @@ func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool, kr *k
 
 	mux.HandleFunc("GET /debug/outbox", func(w http.ResponseWriter, r *http.Request) {
 		out := map[string]any{}
-		if rows, err := db.Query(r.Context(), `SELECT * FROM ops.v_outbox_status`); err == nil {
+		if rows, err := db.Query(r.Context(), `SELECT * FROM ops.v_outbox_status WHERE source = 'order_svc'`); err == nil {
 			out["outbox"], _ = pgx.CollectRows(rows, pgx.RowToMap)
 		}
 		if rows, err := db.Query(r.Context(), `SELECT * FROM ops.v_job_latest`); err == nil {
@@ -87,7 +87,7 @@ func registerHTTP(mux *http.ServeMux, svc *orderService, db *pgxpool.Pool, kr *k
 		// Kafka 旁路（M8）：relay 状态 + 未投递到 Kafka 的积压
 		kafka := kr.Status()
 		if kr != nil {
-			if rows, err := db.Query(r.Context(), `SELECT * FROM ops.v_outbox_kafka_status`); err == nil {
+			if rows, err := db.Query(r.Context(), `SELECT * FROM order_svc.v_outbox_kafka_status`); err == nil {
 				kafka["backlog"], _ = pgx.CollectRows(rows, pgx.RowToMap)
 			}
 		}

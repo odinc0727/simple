@@ -118,6 +118,70 @@ func (s *inventoryServer) GetStock(ctx context.Context, req *inventoryv1.GetStoc
 	return resp, rows.Err()
 }
 
+// maxAvailabilityIDs：GetAvailability 单次最多查询的商品数（BFF 一页最多 50 个，留余量）
+const maxAvailabilityIDs = 200
+
+// GetAvailability 批量返回各商品在所有仓库的可售量（on_hand - reserved 之和）。
+// 取代 BFF 直接读 ops.v_product_available / inventory_svc.stock（platform 0028 已删除该视图）：
+// 库存表结构只在本服务内部可见，对外只承诺 proto 契约（contracts/proto/simple/inventory/v1/inventory.proto）。
+// SQL：unnest 请求的 id，LEFT JOIN stock 走 (product_id, warehouse_id) 唯一索引，没有库存记录的商品得 0。
+func (s *inventoryServer) GetAvailability(ctx context.Context, req *inventoryv1.GetAvailabilityRequest) (*inventoryv1.GetAvailabilityResponse, error) {
+	ids, err := dedupeUUIDs(req.GetProductIds(), maxAvailabilityIDs)
+	if err != nil {
+		return nil, err
+	}
+	resp := &inventoryv1.GetAvailabilityResponse{}
+	if len(ids) == 0 {
+		return resp, nil
+	}
+	rows, err := s.db.Query(ctx,
+		`SELECT p.id::text, coalesce(sum(s.on_hand - s.reserved), 0)::bigint
+		   FROM unnest($1::uuid[]) AS p(id)
+		   LEFT JOIN inventory_svc.stock s ON s.product_id = p.id
+		  GROUP BY p.id`, ids)
+	if err != nil {
+		return nil, s.mapErr(err)
+	}
+	defer rows.Close()
+	got := make(map[string]int64, len(ids))
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, s.mapErr(err)
+		}
+		got[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, s.mapErr(err)
+	}
+	for _, id := range ids { // 保持请求顺序
+		resp.Items = append(resp.Items, &inventoryv1.ProductAvailability{ProductId: id, Available: got[id]})
+	}
+	return resp, nil
+}
+
+// dedupeUUIDs 校验并去重（保持首次出现的顺序，统一成小写规范形式），超过 max 个返回 INVALID_ARGUMENT。
+func dedupeUUIDs(in []string, max int) ([]string, error) {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		u, err := uuid.Parse(raw)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "product_id %q must be a UUID", raw)
+		}
+		id := u.String()
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	if len(out) > max {
+		return nil, status.Errorf(codes.InvalidArgument, "at most %d product_ids per call, got %d", max, len(out))
+	}
+	return out, nil
+}
+
 // mapErr 把数据库错误映射为 gRPC 状态码（https://grpc.io/docs/guides/status-codes/）。
 func (s *inventoryServer) mapErr(err error) error {
 	var pgErr *pgconn.PgError

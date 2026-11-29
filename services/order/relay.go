@@ -44,7 +44,7 @@ var (
 		Name: "outbox_publish_failed_total", Help: "投递失败（将退避重试）的 outbox 事件数",
 	}, []string{"event_type"})
 	outboxMessages = promauto.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "outbox_messages", Help: "outbox 表中各状态的消息数（来自 ops.v_outbox_status）",
+		Name: "outbox_messages", Help: "order_svc.outbox 中各状态的消息数（pending/dead 精确计数，published 为 reltuples 估算）",
 	}, []string{"status"})
 	outboxOldestAge = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "outbox_oldest_pending_age_seconds", Help: "最老的 pending 消息已等待的秒数（积压告警用）",
@@ -318,7 +318,7 @@ func (r *outboxRelay) refreshGauges(ctx context.Context) {
 }
 
 // runArchiveJob 每 interval 把 1 天前已投递的 outbox 行搬到按月分区的归档表，并记录到 ops.jobs。
-// requireKafka：启用 Kafka 旁路时，只归档 RabbitMQ 与 Kafka 都已投递的行（ops.archive_published_outbox_v2）。
+// requireKafka：启用 Kafka 旁路时，只归档 RabbitMQ 与 Kafka 都已投递的行（order_svc.archive_published_outbox，services/order/migrations/0027_order_owned_archive_and_reads.sql）。
 func runArchiveJob(ctx context.Context, db *pgxpool.Pool, interval time.Duration, requireKafka bool) {
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -330,7 +330,7 @@ func runArchiveJob(ctx context.Context, db *pgxpool.Pool, interval time.Duration
 		}
 		started := time.Now()
 		var moved int
-		err := db.QueryRow(ctx, `CALL ops.archive_published_outbox_v2(interval '1 day', $1, 0)`, requireKafka).Scan(&moved)
+		err := db.QueryRow(ctx, `CALL order_svc.archive_published_outbox(interval '1 day', $1, 0)`, requireKafka).Scan(&moved)
 		st, detail := "succeeded", ""
 		if err != nil {
 			st, detail = "failed", err.Error()

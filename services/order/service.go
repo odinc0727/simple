@@ -341,3 +341,105 @@ func (h *grpcHandler) GetOrder(ctx context.Context, req *orderv1.GetOrderRequest
 	}
 	return &orderv1.GetOrderResponse{Order: o}, nil
 }
+
+// ---- 客户读路径（ListCustomerOrders / GetOrderTimeline） ----
+// 以前 BFF 直接查 order_svc.orders（RLS 策略 orders_bff_own + SET app.customer_id）与 order_svc.order_timeline()，
+// 订单表结构因此成了 BFF 的隐式契约；现在只通过本服务的 gRPC 契约暴露（services/order/migrations/0028 收回授权）。
+// 查询写法沿用原 SQL 的性能结论（docs/db-performance.md）：
+//   - 最近 N 单：(customer_id, created_at DESC) 索引给出顺序，LATERAL 只聚合这 N 单的明细件数
+//   - 时间线：changed_at >= created_at - 1 day 让分区表在执行期裁剪（0019）
+
+// clampLimit 把 limit 限制在 [1, 50]，<=0 时取 20（与 BFF 原来的分页约定一致）。
+func clampLimit(n int32) int32 {
+	switch {
+	case n <= 0:
+		return 20
+	case n > 50:
+		return 50
+	}
+	return n
+}
+
+func (s *orderService) ListCustomerOrders(ctx context.Context, customerID string, limit int32) ([]*orderv1.OrderSummary, error) {
+	if _, err := uuid.Parse(customerID); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "customer_id must be a UUID")
+	}
+	rows, err := s.db.Query(ctx,
+		`SELECT o.id::text, o.status, o.total_cents, coalesce(i.item_count, 0)::int, o.created_at
+		   FROM order_svc.orders o
+		   LEFT JOIN LATERAL (SELECT sum(quantity) AS item_count
+		                        FROM order_svc.order_items WHERE order_id = o.id) i ON true
+		  WHERE o.customer_id = $1
+		  ORDER BY o.created_at DESC
+		  LIMIT $2`, customerID, clampLimit(limit))
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "list orders: %v", err)
+	}
+	defer rows.Close()
+	var out []*orderv1.OrderSummary
+	for rows.Next() {
+		o := &orderv1.OrderSummary{}
+		var created time.Time
+		if err := rows.Scan(&o.OrderId, &o.Status, &o.TotalCents, &o.ItemCount, &created); err != nil {
+			return nil, status.Errorf(codes.Internal, "scan order: %v", err)
+		}
+		o.CreatedAt = created.UTC().Format(time.RFC3339Nano)
+		out = append(out, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "list orders: %v", err)
+	}
+	return out, nil
+}
+
+func (s *orderService) GetOrderTimeline(ctx context.Context, orderID, customerID string) ([]*orderv1.StatusChange, error) {
+	if _, err := uuid.Parse(orderID); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "order_id must be a UUID")
+	}
+	if _, err := uuid.Parse(customerID); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "customer_id must be a UUID")
+	}
+	// 订单不属于该客户时子查询为 NULL，changed_at >= NULL 不成立 → 空列表
+	rows, err := s.db.Query(ctx,
+		`SELECT coalesce(h.from_status, ''), h.to_status, h.changed_at, h.changed_by
+		   FROM order_svc.order_status_history h
+		  WHERE h.order_id = $1
+		    AND h.changed_at >= (SELECT o.created_at - interval '1 day'
+		                           FROM order_svc.orders o
+		                          WHERE o.id = $1 AND o.customer_id = $2)
+		  ORDER BY h.changed_at, h.id`, orderID, customerID)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "get timeline: %v", err)
+	}
+	defer rows.Close()
+	var out []*orderv1.StatusChange
+	for rows.Next() {
+		c := &orderv1.StatusChange{}
+		var at time.Time
+		if err := rows.Scan(&c.FromStatus, &c.ToStatus, &at, &c.ChangedBy); err != nil {
+			return nil, status.Errorf(codes.Internal, "scan timeline: %v", err)
+		}
+		c.ChangedAt = at.UTC().Format(time.RFC3339Nano)
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, status.Errorf(codes.Unavailable, "get timeline: %v", err)
+	}
+	return out, nil
+}
+
+func (h *grpcHandler) ListCustomerOrders(ctx context.Context, req *orderv1.ListCustomerOrdersRequest) (*orderv1.ListCustomerOrdersResponse, error) {
+	orders, err := h.svc.ListCustomerOrders(ctx, req.GetCustomerId(), req.GetLimit())
+	if err != nil {
+		return nil, err
+	}
+	return &orderv1.ListCustomerOrdersResponse{Orders: orders}, nil
+}
+
+func (h *grpcHandler) GetOrderTimeline(ctx context.Context, req *orderv1.GetOrderTimelineRequest) (*orderv1.GetOrderTimelineResponse, error) {
+	changes, err := h.svc.GetOrderTimeline(ctx, req.GetOrderId(), req.GetCustomerId())
+	if err != nil {
+		return nil, err
+	}
+	return &orderv1.GetOrderTimelineResponse{Changes: changes}, nil
+}

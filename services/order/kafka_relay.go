@@ -46,7 +46,7 @@ var (
 		Name: "outbox_kafka_failed_batches_total", Help: "写入 Kafka 失败（整批将重试）的批次数",
 	})
 	kafkaPending = promauto.NewGauge(prometheus.GaugeOpts{
-		Name: "outbox_kafka_pending", Help: "尚未投递到 Kafka 的 outbox 事件数（ops.v_outbox_kafka_status）",
+		Name: "outbox_kafka_pending", Help: "尚未投递到 Kafka 的 outbox 事件数（order_svc.v_outbox_kafka_status）",
 	})
 	kafkaOldestAge = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "outbox_kafka_oldest_pending_age_seconds", Help: "最老的未投递到 Kafka 的事件已等待秒数",
@@ -209,7 +209,7 @@ func (k *kafkaRelay) RunBacklogGauge(ctx context.Context) {
 	defer t.Stop()
 	for {
 		var n, age int64
-		if err := k.db.QueryRow(ctx, `SELECT pending, oldest_age_seconds FROM ops.v_outbox_kafka_status`).Scan(&n, &age); err == nil {
+		if err := k.db.QueryRow(ctx, `SELECT pending, oldest_age_seconds FROM order_svc.v_outbox_kafka_status`).Scan(&n, &age); err == nil {
 			kafkaPending.Set(float64(n))
 			kafkaOldestAge.Set(float64(age))
 		}
