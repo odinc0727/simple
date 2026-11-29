@@ -73,7 +73,7 @@ spec:
   primaryUpdateMethod: switchover
 
   # 迁移以超级用户 postgres 运行（建库、建扩展、建角色），密码来自 Secret postgres-superuser（scripts/k8s-secrets.sh 生成，
-  #   与 compose 的 POSTGRES_PASSWORD 同源）。应用角色由迁移创建（db/migrations），不使用 CNPG 自动生成的 app 用户。
+  #   与 compose 的 POSTGRES_PASSWORD 同源）。应用角色由平台迁移创建（platform/db/migrations），不使用 CNPG 自动生成的 app 用户。
   enableSuperuserAccess: true
   superuserSecret: { name: postgres-superuser }
   bootstrap:

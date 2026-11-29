@@ -1,4 +1,10 @@
 -- =============================================================================
+-- 基线迁移 0001.1（冻结，勿改）：拆分自旧的 db/migrations/0001_extensions_and_roles.sql
+-- 归属：platform。内容：扩展、全部登录角色（身份由平台统一管理）、catalog / ops / report schema
+-- 全新库：迁移执行器按全局版本序（0001.1、0001.2 …）跨 owner 执行全部基线，结果与旧的单目录迁移逐字节一致；
+-- 旧库（已执行过旧 0001–0026）：只登记到本 owner 的账本，不重新执行。见 platform/db/migrate/README.md
+-- =============================================================================
+-- =============================================================================
 -- 0001 扩展与角色
 -- =============================================================================
 -- 扩展：
@@ -45,8 +51,6 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
 -- 业务 schema：每个服务一个，属主统一为 app_owner
 CREATE SCHEMA IF NOT EXISTS catalog       AUTHORIZATION app_owner;  -- 商品 / 客户
-CREATE SCHEMA IF NOT EXISTS inventory_svc AUTHORIZATION app_owner;  -- 仓库 / 库存 / 预占
-CREATE SCHEMA IF NOT EXISTS order_svc     AUTHORIZATION app_owner;  -- 订单 / outbox
 CREATE SCHEMA IF NOT EXISTS ops           AUTHORIZATION app_owner;  -- 运维：任务状态视图、公共函数
 CREATE SCHEMA IF NOT EXISTS report        AUTHORIZATION app_owner;  -- 报表：物化视图
 

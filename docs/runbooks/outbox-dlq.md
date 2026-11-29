@@ -158,7 +158,7 @@ RabbitMQ 重启后各消费者自动重连（compose 两轮 stop/start 实测）
 
 ## 5. 保留策略：outbox 归档、inbox 清理、归档分区
 
-迁移 [0026_retention.sql](../../db/migrations/0026_retention.sql) 新增 `ops.run_retention()`，order 服务每分钟调用一次
+迁移 [0026_retention.sql](../../platform/db/migrations/0026.3_retention.sql) 新增 `ops.run_retention()`，order 服务每分钟调用一次
 （[services/order/retention.go](../../services/order/retention.go)）。每次调用每类最多处理 5000 行（有界的单个短事务），
 积压多时靠周期调用逐步追平。
 

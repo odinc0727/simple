@@ -68,7 +68,7 @@ outbox 消息超过重试上限被标记 dead，事件不会再自动投递。�
 修复消费者后 `replay`，或确认无用后 `purge`（[outbox-dlq.md §2](outbox-dlq.md)）。清空后告警 resolved。
 
 ### RetentionJobStale
-order 服务每分钟调用一次 `ops.run_retention()`（[0026_retention.sql](../../db/migrations/0026_retention.sql)），
+order 服务每分钟调用一次 `ops.run_retention()`（[0026_retention.sql](../../platform/db/migrations/0026.3_retention.sql)），
 超过 15 分钟没有一次成功（再持续 5 分钟）就告警。停了的后果：inbox / payment outbox / `ops.jobs` 只增不减，
 归档分区不再提前补建。先看 order 是否在跑（ServiceDown）和日志里的 `retention job failed`，
 再查 `select * from ops.jobs where job_name='ops.retention' order by started_at desc limit 5`。处置见 [outbox-dlq.md §5](outbox-dlq.md)。

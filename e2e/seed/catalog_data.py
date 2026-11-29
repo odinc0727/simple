@@ -1,11 +1,11 @@
 """
 数据集生成器的静态词表：城市 / 仓库、类目元数据、品牌、商品词、姓名用字。
 全部是虚构或公开常识数据（城市坐标为市中心近似值，人口为常住人口量级，单位百万），不含任何真实个人信息。
-类目编码必须与 db/migrations/0023_catalog_taxonomy.sql 一致（e2e/seed/test_seed_gen.py 校验）。
+类目编码必须与 platform/db/migrations/0023_catalog_taxonomy.sql 一致（e2e/seed/test_seed_gen.py 校验）。
 """
 
 # (城市, 仓库编码, 经度, 纬度, 常住人口(百万), 是否设仓)
-# SH / BJ / SZ 三个仓库已由 db/migrations/0008_seed_dev.sql 建好（固定 UUID），生成器复用它们，不重复插入。
+# SH / BJ / SZ 三个仓库已由 services/inventory/migrations/0008.2_seed_dev.sql 建好（固定 UUID），生成器复用它们，不重复插入。
 CITIES = [
     ("上海", "SH", 121.4737, 31.2304, 24.9, True), ("北京", "BJ", 116.4074, 39.9042, 21.9, True),
     ("深圳", "SZ", 114.0579, 22.5431, 17.7, True), ("广州", "GZ", 113.2644, 23.1291, 18.8, True),

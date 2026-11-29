@@ -1,4 +1,10 @@
 -- =============================================================================
+-- 基线迁移 0020.4（冻结，勿改）：拆分自旧的 db/migrations/0020_ops_views_index_driven.sql
+-- 归属：platform。内容：运维视图改为走索引（estimated_rows / inbox_status）
+-- 全新库：迁移执行器按全局版本序（0020.1、0020.2 …）跨 owner 执行全部基线，结果与旧的单目录迁移逐字节一致；
+-- 旧库（已执行过旧 0001–0026）：只登记到本 owner 的账本，不重新执行。见 platform/db/migrate/README.md
+-- =============================================================================
+-- =============================================================================
 -- 0020 运维视图改为走索引：v_outbox_status / v_inbox_status / v_job_latest
 -- =============================================================================
 -- 这三个视图是“任务状态可观测”的数据源：Web 运维面板每 3 秒轮询一次 GraphQL taskStatus（每个打开的标签页一份），
@@ -45,13 +51,6 @@
 -- =============================================================================
 SET ROLE app_owner;
 
--- ---- 支撑索引 ----
-CREATE INDEX IF NOT EXISTS payment_outbox_dead_idx
-    ON payment_svc.outbox (created_at) WHERE status = 'dead';
-CREATE INDEX IF NOT EXISTS order_inbox_type_received_idx
-    ON order_svc.inbox (event_type, received_at);
-CREATE INDEX IF NOT EXISTS notification_inbox_type_received_idx
-    ON notification_svc.inbox (event_type, received_at);
 -- inventory_svc.inbox 已有 inbox_type_received_idx (event_type, received_at DESC)，B-tree 可双向扫描，直接复用
 
 -- ---- 表行数估算：与规划器相同的“密度 × 当前页数”，不扫表 ----

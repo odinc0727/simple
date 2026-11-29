@@ -1,4 +1,10 @@
 -- =============================================================================
+-- 基线迁移 0011.1（冻结，勿改）：拆分自旧的 db/migrations/0011_notification.sql
+-- 归属：notification。内容：notification_svc schema、表与授权
+-- 全新库：迁移执行器按全局版本序（0011.1、0011.2 …）跨 owner 执行全部基线，结果与旧的单目录迁移逐字节一致；
+-- 旧库（已执行过旧 0001–0026）：只登记到本 owner 的账本，不重新执行。见 platform/db/migrate/README.md
+-- =============================================================================
+-- =============================================================================
 -- 0011 notification_svc：通知记录 + inbox（Python notification 服务使用）
 -- =============================================================================
 -- 外键：notifications.customer_id → catalog.customers
@@ -31,25 +37,7 @@ CREATE TABLE notification_svc.inbox (
     received_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
--- 把新消费者加入任务状态视图（列保持不变，CREATE OR REPLACE 即可）
-CREATE OR REPLACE VIEW ops.v_inbox_status AS
-SELECT 'inventory_svc'::text AS consumer, event_type, count(*) AS total,
-       count(*) FILTER (WHERE received_at > clock_timestamp() - interval '5 minutes') AS last_5m,
-       max(received_at) AS last_received_at
-FROM inventory_svc.inbox GROUP BY event_type
-UNION ALL
-SELECT 'order_svc', event_type, count(*),
-       count(*) FILTER (WHERE received_at > clock_timestamp() - interval '5 minutes'),
-       max(received_at)
-FROM order_svc.inbox GROUP BY event_type
-UNION ALL
-SELECT 'notification_svc', event_type, count(*),
-       count(*) FILTER (WHERE received_at > clock_timestamp() - interval '5 minutes'),
-       max(received_at)
-FROM notification_svc.inbox GROUP BY event_type;
-
-GRANT USAGE ON SCHEMA notification_svc, ops TO notification_svc;
+GRANT USAGE ON SCHEMA notification_svc TO notification_svc;
 GRANT SELECT, INSERT ON notification_svc.notifications, notification_svc.inbox TO notification_svc;
-GRANT SELECT ON ops.v_inbox_status TO notification_svc;
 GRANT USAGE ON SCHEMA notification_svc TO analyst_ro;
 GRANT SELECT ON notification_svc.notifications TO analyst_ro;

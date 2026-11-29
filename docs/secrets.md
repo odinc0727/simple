@@ -29,8 +29,8 @@ scripts/k8s-up.sh                     # 自动调用 gen-secrets.py + k8s-secret
 
 ## 2. 数据库角色密码如何生效
 
-迁移文件（`db/migrations/0001`、`0012`、`0014`）建角色时用“密码 = 角色名”作占位（已执行的迁移不可修改）。
-`scripts/migrate.sh` 在全部迁移之后，对每个 `DB_PASSWORD_<ROLE>` 环境变量执行
+平台迁移（`platform/db/migrations/0001.1`、`0012.1`、`0014.1`）建角色时用“密码 = 角色名”作占位（已执行的迁移不可修改）。
+`platform/db/migrate/migrate.sh` 在全部迁移之后，对每个 `DB_PASSWORD_<ROLE>` 环境变量执行
 
 ```sql
 ALTER ROLE :"role" PASSWORD :'pw';      -- psql 变量，按字面量安全转义，不拼接 SQL

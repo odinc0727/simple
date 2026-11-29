@@ -1,7 +1,7 @@
 package main
 
 // =============================================================================
-// 保留策略任务（retention）：每 interval 调用一次 ops.run_retention()（db/migrations/0026_retention.sql）
+// 保留策略任务（retention）：每 interval 调用一次 ops.run_retention()（platform/db/migrations/0026.3_retention.sql）
 // =============================================================================
 // 一次调用做完（每类最多 batch 行，积压靠周期调用逐步追平）：
 //   - 按月分区表补分区（order_status_history、outbox_archive、payment_outbox_archive：当月 + 未来 3 个月）

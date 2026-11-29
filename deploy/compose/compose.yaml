@@ -221,10 +221,17 @@ services:
       DB_PASSWORD_RECOMMENDATION_SVC: ${DB_PASSWORD_RECOMMENDATION_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_ANALYTICS_SVC: ${DB_PASSWORD_ANALYTICS_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_POSTGRES_EXPORTER: ${DB_PASSWORD_POSTGRES_EXPORTER:?run scripts/gen-secrets.py first}
+    # 按 owner 的迁移目录（platform 在前，各服务只放自己 schema 的迁移，账本各自独立），执行器说明见
+    #   platform/db/migrate/README.md。新增一个有数据的服务 = 在这里多挂一个 /migrations/<服务名>。
     volumes:
-      - ../../db/migrations:/migrations:ro
-      - ../../scripts/migrate.sh:/migrate.sh:ro
-    entrypoint: ["bash", "/migrate.sh"]
+      - ../../platform/db/migrate:/opt/migrate:ro
+      - ../../platform/db/migrations:/migrations/platform:ro
+      - ../../services/inventory/migrations:/migrations/inventory:ro
+      - ../../services/order/migrations:/migrations/order:ro
+      - ../../services/notification/migrations:/migrations/notification:ro
+      - ../../services/payment-adapter/migrations:/migrations/payment-adapter:ro
+      - ../../services/analytics/migrations:/migrations/analytics:ro
+    entrypoint: ["bash", "/opt/migrate/migrate.sh"]
     restart: "no"
 
   # ---------------------------------------------------------------------------

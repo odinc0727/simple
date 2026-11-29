@@ -1,4 +1,10 @@
 -- =============================================================================
+-- 基线迁移 0018.1（冻结，勿改）：拆分自旧的 db/migrations/0018_reservations_held_lookup.sql
+-- 归属：inventory。内容：预占索引与过期扫描
+-- 全新库：迁移执行器按全局版本序（0018.1、0018.2 …）跨 owner 执行全部基线，结果与旧的单目录迁移逐字节一致；
+-- 旧库（已执行过旧 0001–0026）：只登记到本 owner 的账本，不重新执行。见 platform/db/migrate/README.md
+-- =============================================================================
+-- =============================================================================
 -- 0018 预占：确认按 order_id 走唯一索引；过期扫描用 STABLE 的 now()；补齐种子表统计信息
 -- =============================================================================
 -- 证据（2026-11-26 UTC+8，compose 栈，k6 order.js 300/s，详见 docs/db-performance.md）：
@@ -77,5 +83,4 @@ BEGIN
 END
 $$;
 
--- 种子维度表从未被自动分析，补一次统计信息（ANALYZE 可以在事务块内执行）
-ANALYZE catalog.products, catalog.customers, inventory_svc.warehouses, inventory_svc.stock;
+ANALYZE inventory_svc.warehouses, inventory_svc.stock;

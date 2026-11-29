@@ -114,7 +114,7 @@ outlier_detection.ejections_active: 1
 upstream_rq_retry: 5 / upstream_rq_retry_success: 5   # 命中坏实例的 5 次请求都在其它实例上重试成功
 10.244.0.24:8001::rq_error::5  health_flags::/failed_outlier_check   # 恰好 5 次（consecutive5xxErrors: 5）后逐出
 ```
-注意：存储函数 `order_svc.place_order` 有每客户每分钟 30 单的业务配额（`p_max_per_minute`，见 `db/migrations/0005_order.sql`），演示时每分钟每客户不要超过 30 单，否则返回 `order_quota_exceeded`。
+注意：存储函数 `order_svc.place_order` 有每客户每分钟 30 单的业务配额（`p_max_per_minute`，见 `services/order/migrations/0005_order.sql`），演示时每分钟每客户不要超过 30 单，否则返回 `order_quota_exceeded`。
 
 ## 5. 演示 3：HTTPRoute 超时 + 应用降级
 

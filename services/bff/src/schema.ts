@@ -79,7 +79,7 @@ export const typeDefs = /* GraphQL */ `
   type OutboxStatus {
     source: String!
     status: String!
-    "estimated 为 true 时是按表统计信息估算的行数（published 行，见 db/migrations/0020）"
+    "estimated 为 true 时是按表统计信息估算的行数（published 行，见 platform/db/migrations/0020.4）"
     messages: Int!
     "仅 pending / dead 有值；published 需要全表扫描才能得到，返回 null"
     maxAttempts: Int

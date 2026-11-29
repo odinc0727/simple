@@ -29,7 +29,7 @@ PlaceOrder ──事务──> order_svc.orders + order_svc.outbox(id=UUIDv7, st
 
 | 位置 | 内容 |
 | --- | --- |
-| `db/migrations/0014_kafka_outbox_analytics.sql` | outbox / 归档表加 `kafka_published_at`；部分索引；`ops.v_outbox_kafka_status`；`ops.archive_published_outbox_v2`；`analytics_svc` |
+| `services/order/migrations/0014.2_kafka_outbox_analytics.sql`、`services/analytics/migrations/0014.3_kafka_outbox_analytics.sql` | outbox / 归档表加 `kafka_published_at`；部分索引；`ops.v_outbox_kafka_status`；`ops.archive_published_outbox_v2`；`analytics_svc` |
 | `services/order/kafka_relay.go` | 批量读取未投递行 → `ProduceSync`（幂等生产者，acks=all，zstd）→ 同事务标记 |
 | `services/analytics/main.go` | 消费组、`BlockRebalanceOnPoll` + 手动提交位移、批事务、inbox 去重、OTel consumer span |
 | `platform/go/kafka.go` | 主题常量、客户端公共参数、Kafka 头的 OTel carrier |

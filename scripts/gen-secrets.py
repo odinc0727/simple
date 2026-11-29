@@ -24,7 +24,7 @@
 
 =============================  ==============================================================
 POSTGRES_PASSWORD              PostgreSQL 超级用户（只在数据卷首次初始化时生效；迁移 Job / postgres-exporter 使用）
-DB_PASSWORD_<ROLE>             服务登录角色密码。scripts/migrate.sh 在迁移完成后对每个角色执行
+DB_PASSWORD_<ROLE>             服务登录角色密码。platform/db/migrate/migrate.sh 在迁移完成后对每个角色执行
                                ``ALTER ROLE … PASSWORD``（迁移文件里建角色时的“密码=角色名”随即失效）
 RABBITMQ_USER / _PASSWORD      应用连接 RabbitMQ 的账号
 PAYMENT_HMAC_SECRET            支付回调验签密钥（payment-adapter 与 BFF 模拟支付共用）
@@ -58,7 +58,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / "deploy" / "compose" / ".env"
 RABBIT_USERS = ROOT / "deploy" / "compose" / "rabbitmq" / "users.local.json"
 
-# 与迁移中创建的 LOGIN 角色一一对应：db/migrations/0001、0012、0014
+# 与迁移中创建的 LOGIN 角色一一对应：platform/db/migrations/0001.1、0012.1、0014.1、0015（登录角色由平台统一创建）
 DB_ROLES = (
     "order_svc", "inventory_svc", "pricing_svc", "notification_svc", "bff_reader",
     "analyst_ro", "payment_svc", "recommendation_svc", "analytics_svc",

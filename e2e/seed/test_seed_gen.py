@@ -36,7 +36,7 @@ def read_tsv(d: Path, table: str, manifest: dict):
 
 class TaxonomyTest(unittest.TestCase):
     def test_leaf_codes_match_migration_0023(self):
-        sql = (ROOT / "db" / "migrations" / "0023_catalog_taxonomy.sql").read_text(encoding="utf-8")
+        sql = (ROOT / "platform" / "db" / "migrations" / "0023_catalog_taxonomy.sql").read_text(encoding="utf-8")
         rows = re.findall(r"\('([a-z_]+)',\s*(NULL|'[a-z_]+')", sql)
         parents = {c for c, p in rows if p == "NULL"}
         leaves = {c: p.strip("'") for c, p in rows if p != "NULL"}

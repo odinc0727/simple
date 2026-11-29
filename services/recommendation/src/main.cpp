@@ -3,7 +3,7 @@
 // =============================================================================
 // 调用关系：bff(Node.js, @grpc/grpc-js) ──h2/gRPC──▶ recommendation ──libpq──▶ PostgreSQL
 //   SQL：SELECT * FROM catalog.similar_products($1::uuid, $2)
-//   （pgvector 余弦距离 + HNSW 索引，见 db/migrations/0003_catalog.sql）
+//   （pgvector 余弦距离 + HNSW 索引，见 platform/db/migrations/0003_catalog.sql）
 //
 // 连接池：
 //   libpq 是阻塞 API。这里维护一个固定大小的连接池，借还用 bthread::Mutex + bthread::ConditionVariable，

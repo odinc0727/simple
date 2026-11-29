@@ -170,7 +170,7 @@ analytics 消费者，取舍与演练见 [docs/kafka.md](kafka.md)；运维手�
 
 ## 10. 后续可完善
 已完成（原列表中的项）：K8S 部署 Kafka（Strimzi）与 analytics、Kafka broker 指标；中间件改用 Operator（CloudNativePG、
-RabbitMQ Cluster Operator）；outbox/inbox 保留策略（db/migrations/0026_retention.sql）。
+RabbitMQ Cluster Operator）；outbox/inbox 保留策略（platform/db/migrations/0026.3_retention.sql）。
 
 仍未做：
 - Debezium CDC（整库变更）；Schema Registry

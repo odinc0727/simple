@@ -1,4 +1,10 @@
 -- =============================================================================
+-- 基线迁移 0026.3（冻结，勿改）：拆分自旧的 db/migrations/0026_retention.sql
+-- 归属：platform。内容：保留维护（purge_inbox / drop_monthly_partitions_before / run_retention）
+-- 全新库：迁移执行器按全局版本序（0026.1、0026.2 …）跨 owner 执行全部基线，结果与旧的单目录迁移逐字节一致；
+-- 旧库（已执行过旧 0001–0026）：只登记到本 owner 的账本，不重新执行。见 platform/db/migrate/README.md
+-- =============================================================================
+-- =============================================================================
 -- 0026 消息表与运维表的保留策略（retention）：payment outbox 归档、inbox / ops.jobs 清理、
 --      归档分区按月删除、按月分区表提前补分区
 -- =============================================================================
@@ -46,24 +52,6 @@
 --   DELETE … RETURNING         https://www.postgresql.org/docs/current/dml-returning.html
 -- =============================================================================
 SET ROLE app_owner;
-
--- ---- payment outbox 归档表：与 ops.outbox_archive 相同的按月 RANGE 分区 ----
-CREATE TABLE ops.payment_outbox_archive (
-    LIKE payment_svc.outbox INCLUDING DEFAULTS INCLUDING CONSTRAINTS
-) PARTITION BY RANGE (created_at);
-ALTER TABLE ops.payment_outbox_archive ADD PRIMARY KEY (id, created_at);
-CREATE TABLE ops.payment_outbox_archive_default PARTITION OF ops.payment_outbox_archive DEFAULT;
-SELECT ops.ensure_monthly_partitions('ops.payment_outbox_archive', 1, 3);
-COMMENT ON TABLE ops.payment_outbox_archive IS '已投递的 payment_svc.outbox 行（ops.run_retention 搬入，按月分区，整月 DROP 做保留）';
-
--- ---- 支撑索引 ----
--- payment 归档按 published_at 找“已投递且超过保留期”的行（与 order 的 outbox_published_at_idx 对应，0017）
-CREATE INDEX IF NOT EXISTS payment_outbox_published_at_idx
-    ON payment_svc.outbox (published_at) WHERE status = 'published';
--- analytics_svc.inbox 原来只有主键；其余三张 inbox 已有 (event_type, received_at) 索引（0004、0020），
---   清理时 WHERE 只有 received_at，靠 PG18+ 的 B-tree 跳跃扫描（event_type 只有几个取值）走索引。
-CREATE INDEX IF NOT EXISTS analytics_inbox_type_received_idx
-    ON analytics_svc.inbox (event_type, received_at);
 
 -- ---- 内部工具：按“received_at 早于 cutoff”分批删除某张 inbox，返回删除行数 ----
 CREATE OR REPLACE FUNCTION ops.purge_inbox(p_table regclass, p_cutoff timestamptz, p_batch int) RETURNS int

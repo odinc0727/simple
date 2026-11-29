@@ -12,7 +12,7 @@ const required = (k: string): string => {
 
 export const config = {
   port: num('PORT', 4000),
-  /** bff_reader：只读角色，订单数据受 RLS 约束（见 db/migrations/0005、0013） */
+  /** bff_reader：只读角色，订单数据受 RLS 约束（见 services/order/migrations/0005、0013.1） */
   databaseUrl: env('DATABASE_URL', 'postgresql://bff_reader@postgres:5432/simple?application_name=bff'),
   pgPoolMax: num('PG_POOL_MAX', 10),
   /** gRPC 目标：grpc-js 支持 dns:/// 解析，https://github.com/grpc/grpc/blob/master/doc/naming.md */

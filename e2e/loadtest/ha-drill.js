@@ -46,7 +46,7 @@ export default function () {
     });
     return;
   }
-  // 5000 个压测客户分摊“每客户每分钟 30 单”的业务配额（db/migrations/0010_seed_loadtest.sql）
+  // 5000 个压测客户分摊“每客户每分钟 30 单”的业务配额（platform/db/migrations/0010_seed_loadtest.sql）
   const customer = `019abb01-0000-7000-8000-${(1 + Math.floor(Math.random() * 5000)).toString(16).padStart(12, '0')}`;
   const [lon, lat] = pick(PLACES);
   http.post(`${BASE}/v1/orders`, JSON.stringify({

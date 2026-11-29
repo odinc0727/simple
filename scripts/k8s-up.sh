@@ -5,7 +5,7 @@
 #   + CloudNativePG / RabbitMQ Cluster Operator（官方发布清单）+ 应用/策略/APISIX/Kafka/Redis/HPA(Kustomize)
 #   用法：scripts/k8s-up.sh            （需要 docker、kind、kubectl、istioctl、helm、kustomize 在 PATH 中）
 #   清理：kind delete cluster --name simple
-# 镜像来自本地 compose 构建（docker compose -f deploy/compose/compose.yaml build），再 kind load 进节点。
+# 镜像来自本地构建（第 1 步：基础镜像 + docker compose build + 迁移镜像），再 kind load 进节点。
 #   C++ 服务依赖基础镜像：platform/cpp/images/brpc-base → platform/cpp/images/brpc-otel-base（见 README「快速开始」）
 # 版本：kind v0.33.0 / kindest/node:v1.37.0 / Istio 1.32.0 / Helm 4.3.2 / Kustomize 5.8.3 /
 #       prometheus-community/prometheus chart 30.0.1（Prometheus v3.16.0 / Alertmanager v0.35.1 / kube-state-metrics v2.20.0）/ APISIX 3.21.0 /
@@ -28,8 +28,12 @@ images=(
   simple/analytics:dev simple/bff:dev simple/web:dev
 )
 
-echo "==> 1/9 构建迁移镜像"
-docker build -q -f "$ROOT/db/migrate.Dockerfile" -t simple/migrate:dev "$ROOT" >/dev/null
+echo "==> 1/9 构建镜像（基础镜像 → 各服务镜像 → 迁移镜像；均有缓存，重复执行很快）"
+"$ROOT/platform/db/build-images.sh"
+"$ROOT/platform/cpp/build-images.sh"
+python3 "$ROOT/scripts/gen-secrets.py"      # compose 文件引用 .env 中的变量（幂等，已存在则不改）
+docker compose -f "$ROOT/deploy/compose/compose.yaml" build --quiet
+"$ROOT/platform/db/migrate/build.sh" simple/migrate:dev
 
 echo "==> 2/9 创建 kind 集群（kube-apiserver 开启 Secret 静态加密）"
 # 加密配置只在本机生成一次（密钥不入库，.gitignore 已排除 deploy/k8s/kind/.encryption/），集群重建时复用同一把密钥。

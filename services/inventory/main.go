@@ -13,7 +13,7 @@
 // 环境变量：DATABASE_URL、AMQP_URL、HTTP_ADDR、GRPC_ADDR、EXPIRY_INTERVAL、LOG_LEVEL、SHUTDOWN_TIMEOUT
 //
 // 并发正确性由数据库保证：reserve_stock 对库存行 FOR UPDATE 加锁并按 product_id 排序避免死锁，
-// CHECK (reserved <= on_hand) 兜底防超卖（见 db/migrations/0004_inventory.sql）。
+// CHECK (reserved <= on_hand) 兜底防超卖（见 migrations/0004_inventory.sql）。
 //
 // 参考：
 //
