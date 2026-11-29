@@ -13,12 +13,16 @@ on:
       - "services/recommendation/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-recommendation.yml"
   pull_request:
     paths:
       - "services/recommendation/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-recommendation.yml"
   workflow_dispatch:
 

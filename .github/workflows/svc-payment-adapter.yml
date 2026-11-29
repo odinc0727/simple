@@ -11,10 +11,14 @@ on:
     branches: [main]
     paths:
       - "services/payment-adapter/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-payment-adapter.yml"
   pull_request:
     paths:
       - "services/payment-adapter/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-payment-adapter.yml"
   workflow_dispatch:
 

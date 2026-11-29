@@ -12,11 +12,13 @@ on:
     paths:
       - "services/notification/**"
       - "ruff.toml"
+      - "scripts/lib/format.sh"
       - ".github/workflows/svc-notification.yml"
   pull_request:
     paths:
       - "services/notification/**"
       - "ruff.toml"
+      - "scripts/lib/format.sh"
       - ".github/workflows/svc-notification.yml"
   workflow_dispatch:
 

@@ -8,6 +8,7 @@
 #   平台库：  platform/go 的 gofmt + go vet（GOWORK=off，独立 module）
 #   Python：  ruff check（scripts、e2e、deploy/alert-sink；配置见 ruff.toml）  https://docs.astral.sh/ruff/
 #   Shell：   shellcheck -S warning（全部 .sh）                             https://www.shellcheck.net/
+#   格式：    scripts/format.sh --check（clang-format / ruff format / gofmt，规则见 docs/formatting.md）
 #   Actions： actionlint（含内嵌 run 脚本的 shellcheck）                    https://github.com/rhysd/actionlint
 #   K8S：     kustomize build 全部入口能渲染（若本机有 kustomize）
 #   文档：    Markdown 相对链接与锚点（scripts/check-links.py --offline，宿主机 python3，仅标准库）
@@ -29,6 +30,9 @@ done
 step "platform/go: gofmt + go vet (独立 module)"
 platform/go/ci.sh lint
 platform/db/maintenance/ci.sh lint
+
+step "Format: clang-format --dry-run --Werror / ruff format --check / gofmt -l (scripts/format.sh --check)"
+scripts/format.sh --check
 
 step "Python: ruff check (scripts, e2e, deploy/alert-sink)"
 docker run --rm "${U[@]}" -v "$ROOT":/src -w /src ghcr.io/astral-sh/ruff:0.17.6 check --no-cache scripts e2e deploy/alert-sink

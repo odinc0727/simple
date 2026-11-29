@@ -13,12 +13,16 @@ on:
       - "services/risk/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-risk.yml"
   pull_request:
     paths:
       - "services/risk/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-risk.yml"
   workflow_dispatch:
 

@@ -13,12 +13,16 @@ on:
       - "services/pricing/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-pricing.yml"
   pull_request:
     paths:
       - "services/pricing/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-pricing.yml"
   workflow_dispatch:
 

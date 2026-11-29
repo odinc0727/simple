@@ -13,12 +13,16 @@ on:
       - "services/promotion/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-promotion.yml"
   pull_request:
     paths:
       - "services/promotion/**"
       - "contracts/proto/**"
       - "platform/cpp/**"
+      - "scripts/lib/format.sh"
+      - ".clang-format"
       - ".github/workflows/svc-promotion.yml"
   workflow_dispatch:
 
