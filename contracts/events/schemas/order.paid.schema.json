@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://simple.example/contracts/events/order.paid.schema.json",
+  "title": "order.paid",
+  "description": "支付成功，订单进入 paid。",
+  "x-producer": "order（order_svc.apply_payment，services/order/migrations/0012.3）",
+  "x-consumers": [
+    "notification（RabbitMQ）",
+    "analytics（Kafka）"
+  ],
+  "type": "object",
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "customer_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "payment_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "total_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "金额，单位分（int64）"
+    }
+  },
+  "required": [
+    "order_id",
+    "customer_id",
+    "payment_id",
+    "total_cents"
+  ],
+  "additionalProperties": true
+}

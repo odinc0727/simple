@@ -8,6 +8,8 @@
 | `proto/simple/<domain>/v1/*.proto` | gRPC / bRPC 接口：order、inventory、pricing、promotion、recommendation、risk |
 | `buf.yaml` / `buf.gen.yaml` | Buf v2 配置：lint（STANDARD）、breaking（FILE）、Go 代码生成 |
 | `gen/go/` | 生成的 Go 代码，独立 Go module `simple/contracts`（提交到仓库；Go 服务通过 `replace` 引用） |
+| `events/schemas/<type>.schema.json` | 异步事件负载（JSON Schema 2020-12）：`order.created / order.paid / order.cancelled`（生产者 order）、`payment.succeeded / payment.failed`（生产者 payment-adapter）；`x-producer` / `x-consumers` 写明谁发谁收 |
+| `events/examples/`、`events/check.py` | 每个事件一个样例；`check.py` 校验 schema 与样例（并做“删掉必填字段必须失败”的反例），`--payloads` 校验真实负载（`e2e/verify-events.sh` 从运行环境的 outbox 导出） |
 | `gen.sh` | 重新生成 `gen/go`（`--check`：只比较，不写入） |
 | `ci.sh` | CI 入口：buf lint + buf breaking + 生成代码是否最新 + 事件 schema 校验 |
 
@@ -41,4 +43,15 @@ compose 中对应 `build.additional_contexts`：https://docs.docker.com/referenc
 contracts/gen.sh                  # 改了 .proto 之后重新生成 Go 代码
 contracts/ci.sh                   # 本地跑一遍契约 CI（只需 docker）
 BASE_REF=origin/main contracts/ci.sh   # 指定 breaking 的比较基线
+```
+
+## 异步事件
+
+传输层（与负载 schema 无关，由各语言的 relay 统一处理）：消息 id = outbox 行 id（UUIDv7，消费端 inbox 去重键），
+类型 = `event_type`（RabbitMQ 的 routing key / AMQP `type`，Kafka 头 `event-type`），W3C `traceparent` 放在消息头里。
+负载演进规则与 proto 相同：只加字段；schema 允许额外字段（`additionalProperties: true`），生产者先加、消费者后用。
+
+```bash
+contracts/ci.sh                    # 包含 events/check.py 自检
+e2e/verify-events.sh               # 对运行中的 compose 环境：真实 outbox 负载逐条按 schema 校验（compose-smoke 会跑）
 ```

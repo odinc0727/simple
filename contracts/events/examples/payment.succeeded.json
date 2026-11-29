@@ -1,0 +1,6 @@
+{
+  "payment_id": "019abb00-0000-7000-8000-0000000b0001",
+  "order_id": "019abb00-0000-7000-8000-0000000a0001",
+  "amount_cents": 37810,
+  "provider_txn_id": "mock-1"
+}

@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://simple.example/contracts/events/order.created.schema.json",
+  "title": "order.created",
+  "description": "订单已创建（库存已预占）。",
+  "x-producer": "order（order_svc.place_order 写 outbox，services/order/migrations/0019）",
+  "x-consumers": [
+    "inventory（RabbitMQ，确认预占）",
+    "notification（RabbitMQ）",
+    "analytics（Kafka simple.order-events）"
+  ],
+  "type": "object",
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "customer_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7（RFC 9562）"
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "unit_price_cents": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "product_id",
+          "quantity",
+          "unit_price_cents"
+        ],
+        "additionalProperties": true
+      }
+    },
+    "subtotal_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "金额，单位分（int64）"
+    },
+    "discount_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "金额，单位分（int64）"
+    },
+    "total_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "金额，单位分（int64）"
+    },
+    "pricing_degraded": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "order_id",
+    "customer_id",
+    "items",
+    "subtotal_cents",
+    "discount_cents",
+    "total_cents",
+    "pricing_degraded"
+  ],
+  "additionalProperties": true
+}

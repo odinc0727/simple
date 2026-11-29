@@ -1,0 +1,2 @@
+# contracts/events/check.py 的依赖（精确版本，2026-11-29 PyPI 最新稳定版）：https://pypi.org/project/jsonschema/
+jsonschema==4.26.0

@@ -8,7 +8,7 @@
 #                    基线 = git 引用 BASE_REF（CI：PR 用目标分支的提交，push 用推送前的提交；本地默认 main）。
 #                    基线提交里还没有 contracts/proto（首次引入）或引用不存在（浅克隆）时跳过并打印原因。
 #   3. 生成代码是否最新  contracts/gen.sh --check（改了 .proto 却没重新生成 → 失败）
-#   4. 事件 schema   events/*.schema.json 自身合法，且 events/examples 下的样例都能通过校验（events/check.py）
+#   4. 事件 schema   events/schemas/*.schema.json 自身合法，events/examples 下的样例都能通过、删掉必填字段的反例都被拒（events/check.py）
 # =============================================================================
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

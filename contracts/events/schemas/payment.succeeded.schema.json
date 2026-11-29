@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://simple.example/contracts/events/payment.succeeded.schema.json",
+  "title": "payment.succeeded",
+  "description": "支付渠道回调成功。",
+  "x-producer": "payment-adapter（payment_svc.record_payment，services/payment-adapter/migrations/0012.2）",
+  "x-consumers": [
+    "order（RabbitMQ order.payment-events）"
+  ],
+  "type": "object",
+  "properties": {
+    "payment_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "order_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "amount_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "金额，单位分（int64）"
+    },
+    "provider_txn_id": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "payment_id",
+    "order_id",
+    "amount_cents",
+    "provider_txn_id"
+  ],
+  "additionalProperties": true
+}

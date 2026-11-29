@@ -1,0 +1,15 @@
+{
+  "order_id": "019abb00-0000-7000-8000-0000000a0001",
+  "customer_id": "019abb00-0000-7000-8000-000000000001",
+  "items": [
+    {
+      "product_id": "019abb00-0000-7000-8000-000000000101",
+      "quantity": 2,
+      "unit_price_cents": 19900
+    }
+  ],
+  "subtotal_cents": 39800,
+  "discount_cents": 1990,
+  "total_cents": 37810,
+  "pricing_degraded": false
+}

@@ -44,5 +44,6 @@ scripts/compose-up.sh --profile obs
 step "REST/gRPC smoke";       e2e/smoke.sh
 step "GraphQL smoke";         e2e/smoke-graphql.sh
 step "DB invariants";         scripts/db-check.sh
+step "event contracts";       e2e/verify-events.sh
 step "distributed tracing";   e2e/verify-tracing.sh
 echo; echo "COMPOSE SMOKE OK"

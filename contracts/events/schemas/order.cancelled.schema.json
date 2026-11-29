@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://simple.example/contracts/events/order.cancelled.schema.json",
+  "title": "order.cancelled",
+  "description": "支付失败，订单取消。",
+  "x-producer": "order（order_svc.apply_payment）",
+  "x-consumers": [
+    "inventory（RabbitMQ，释放预占）",
+    "notification（RabbitMQ）",
+    "analytics（Kafka）"
+  ],
+  "type": "object",
+  "properties": {
+    "order_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "customer_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "payment_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7（RFC 9562）"
+    },
+    "total_cents": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "金额，单位分（int64）"
+    }
+  },
+  "required": [
+    "order_id",
+    "customer_id",
+    "payment_id",
+    "total_cents"
+  ],
+  "additionalProperties": true
+}
