@@ -1,12 +1,10 @@
 /**
  * PostgreSQL 访问（node-postgres）：https://node-postgres.com/apis/pool
  *
- * 所有“客户可见”的查询都走 withCustomer()：
- *   BEGIN READ ONLY → set_config('app.customer_id', $1, true) → 查询 → COMMIT
- * is_local = true 使设置只在本事务内有效，连接归还连接池后不会泄漏给下一个请求；
- * orders 表的 RLS 策略据此只放行该客户的订单。
- *   https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADMIN-SET
- *   https://www.postgresql.org/docs/current/ddl-rowsecurity.html
+ * 只读平台拥有的数据：catalog（商品目录、类目、演示客户列表）与 ops 状态视图（taskStatus）。
+ * 订单与库存不再直接查库：订单走 order 的 gRPC（ListCustomerOrders / GetOrderTimeline / GetOrder），
+ * 可售量走 inventory 的 GetAvailability（src/availability.ts）。原来的 withCustomer()（SET app.customer_id + RLS）已删除，
+ * 对应的 RLS 策略与授权在 services/order/migrations/0028 收回。
  */
 import pg from 'pg';
 import { config } from './config.js';
@@ -31,20 +29,4 @@ pool.on('error', (err) => {
 
 export async function query<T extends pg.QueryResultRow>(sql: string, params: unknown[] = []): Promise<T[]> {
   return (await pool.query<T>(sql, params)).rows;
-}
-
-export async function withCustomer<T>(customerId: string, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN READ ONLY');
-    await client.query("SELECT set_config('app.customer_id', $1, true)", [customerId]);
-    const out = await fn(client);
-    await client.query('COMMIT');
-    return out;
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw e;
-  } finally {
-    client.release();
-  }
 }

@@ -17,7 +17,7 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     category: String!
     priceCents: Int!
-    "各仓库可用库存之和（ops.v_product_available）"
+    "各仓库可用库存之和（inventory 服务 GetAvailability；不缓存，库存服务不可用时为 0）"
     available: Int!
     "相似商品：C++ bRPC recommendation 服务（pgvector HNSW）。服务不可用时降级为空列表。"
     similar(limit: Int = 3): [SimilarProduct!]!
@@ -63,7 +63,7 @@ export const typeDefs = /* GraphQL */ `
     pricingDegraded: Boolean!
     createdAt: String!
     items: [OrderItem!]!
-    "状态流转历史（order_status_history，按 RLS 归属过滤）"
+    "状态流转历史（order 服务 GetOrderTimeline，按客户归属过滤）"
     timeline: [StatusChange!]!
   }
 

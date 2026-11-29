@@ -12,13 +12,16 @@ const required = (k: string): string => {
 
 export const config = {
   port: num('PORT', 4000),
-  /** bff_reader：只读角色，订单数据受 RLS 约束（见 services/order/migrations/0005、0013.1） */
+  /** bff_reader：只读角色，只能读平台拥有的 catalog（商品目录）与 ops 状态视图；订单 / 库存一律经 gRPC（见 docs/architecture.md） */
   databaseUrl: env('DATABASE_URL', 'postgresql://bff_reader@postgres:5432/simple?application_name=bff'),
   pgPoolMax: num('PG_POOL_MAX', 10),
   /** gRPC 目标：grpc-js 支持 dns:/// 解析，https://github.com/grpc/grpc/blob/master/doc/naming.md */
   orderAddr: env('ORDER_ADDR', 'dns:///order:9090'),
   recommendationAddr: env('RECOMMENDATION_ADDR', 'dns:///recommendation:8004'),
+  inventoryAddr: env('INVENTORY_ADDR', 'dns:///inventory:9090'),
   orderTimeoutMs: num('ORDER_TIMEOUT_MS', 3000),
+  /** 可售量查询超时：超时即按 0 降级（见 src/availability.ts），不能拖慢商品列表 */
+  inventoryTimeoutMs: num('INVENTORY_TIMEOUT_MS', 300),
   recommendationTimeoutMs: num('RECOMMENDATION_TIMEOUT_MS', 200),
   protoDir: env('PROTO_DIR', new URL('../../../proto', import.meta.url).pathname),
   /** 演示用“模拟支付”：BFF 代替支付渠道对 payment-adapter 发起带 HMAC 签名的回调。生产必须关闭。 */

@@ -8,6 +8,7 @@
  *   - 通过 service config 开启客户端重试（仅 UNAVAILABLE，指数退避）：https://grpc.io/docs/guides/retry/
  *     PlaceOrder 也可重试：请求携带 idempotency_key，订单服务保证同键只建一单。
  *   - keepalive 探测半开连接：https://grpc.io/docs/guides/keepalive/
+ * inventory 只用 GetAvailability（商品可售量，见 src/availability.ts）；只读，UNAVAILABLE 重试安全。
  * recommendation 是 C++ bRPC 服务，同端口支持 gRPC(h2)，grpc-js 可直接调用。
  */
 import * as grpc from '@grpc/grpc-js';
@@ -53,13 +54,19 @@ export interface OrderMsg {
   items: OrderItemMsg[]; pricingDegraded: boolean; createdAt: string;
 }
 export interface SimilarMsg { productId: string; sku: string; name: string; distance: number }
+export interface OrderSummaryMsg { orderId: string; status: string; totalCents: string; itemCount: number; createdAt: string }
+export interface StatusChangeMsg { fromStatus: string; toStatus: string; changedAt: string; changedBy: string }
+export interface AvailabilityMsg { productId: string; available: string }
 
 const OrderService = load('simple/order/v1/order.proto', ['simple', 'order', 'v1'], 'OrderService');
+const InventoryService = load('simple/inventory/v1/inventory.proto', ['simple', 'inventory', 'v1'], 'InventoryService');
 const RecommendationService = load(
   'simple/recommendation/v1/recommendation.proto', ['simple', 'recommendation', 'v1'], 'RecommendationService');
 
 export const orderClient = new OrderService(config.orderAddr, grpc.credentials.createInsecure(),
   channelOpts('simple.order.v1.OrderService'));
+export const inventoryClient = new InventoryService(config.inventoryAddr, grpc.credentials.createInsecure(),
+  channelOpts('simple.inventory.v1.InventoryService'));
 export const recommendationClient = new RecommendationService(config.recommendationAddr,
   grpc.credentials.createInsecure(), channelOpts('simple.recommendation.v1.RecommendationService'));
 
@@ -74,6 +81,7 @@ export function unary<Req, Res>(client: grpc.Client, method: string, req: Req, t
 
 export function closeAll(): void {
   orderClient.close();
+  inventoryClient.close();
   recommendationClient.close();
 }
 

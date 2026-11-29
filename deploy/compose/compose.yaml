@@ -753,6 +753,7 @@ services:
     environment:
       DATABASE_URL: postgresql://bff_reader:${DB_PASSWORD_BFF_READER:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=bff
       ORDER_ADDR: dns:///order:9090
+      INVENTORY_ADDR: dns:///inventory:9090      # 商品可售量（GetAvailability），见 services/bff/src/availability.ts
       RECOMMENDATION_ADDR: dns:///recommendation:8004
       PAYMENT_SIMULATOR: "true"                 # 仅演示环境
       PAYMENT_ADAPTER_URL: http://payment-adapter:8080
@@ -766,6 +767,7 @@ services:
     depends_on:
       otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
       order: { condition: service_healthy }
+      inventory: { condition: service_healthy }
       recommendation: { condition: service_healthy }
     stop_grace_period: 15s
     healthcheck:

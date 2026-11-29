@@ -3,15 +3,23 @@
  *   - 业务错误抛 GraphQLError，并在 extensions.code 给出机器可读的错误码（前端据此展示）
  *     https://the-guild.dev/graphql/yoga-server/docs/features/error-masking
  *   - 非预期错误由 Yoga 的 error masking 统一隐藏细节（只记录日志），避免泄漏内部信息
- * 降级：推荐服务失败 → similar 返回 []，计数 bff_degraded_total{reason="recommendation_unavailable"}
+ * 降级：推荐服务失败 → similar 返回 []，计数 bff_degraded_total{reason="recommendation_unavailable"}；
+ *       库存服务失败 → available 按 0，计数 bff_degraded_total{reason="inventory_unavailable"}（src/availability.ts）
+ * 数据来源（服务边界，见 docs/architecture.md）：
+ *   catalog.* / ops 状态视图  → PostgreSQL（bff_reader，只读平台拥有的数据）
+ *   订单、订单时间线、我的订单 → order gRPC；可售量 → inventory gRPC；相似商品 → recommendation gRPC
  */
 import { createHmac, randomUUID } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import { Counter } from '@prometheus-io/client';
 import { config } from './config.js';
-import { query, withCustomer } from './db.js';
+import { query } from './db.js';
 import { likeEscape } from './sql.js';
-import { grpc, orderClient, recommendationClient, unary, type OrderMsg, type SimilarMsg } from './grpc.js';
+import {
+  grpc, inventoryClient, orderClient, recommendationClient, unary,
+  type AvailabilityMsg, type OrderMsg, type OrderSummaryMsg, type SimilarMsg, type StatusChangeMsg,
+} from './grpc.js';
+import { AvailabilityBatcher } from './availability.js';
 import { log } from './log.js';
 import { ReadThroughCache, createRedisCluster } from './cache.js';
 
@@ -30,6 +38,19 @@ const degraded = new Counter({
   help: 'BFF 降级次数（按原因）',
   labelNames: ['reason'] as const,
 });
+
+/** 可售量：同一轮的请求合并成一次 inventory.GetAvailability；不缓存；失败降级为 0 */
+const availability = new AvailabilityBatcher(
+  async (productIds) => {
+    const res = await unary<object, { items: AvailabilityMsg[] }>(inventoryClient, 'getAvailability',
+      { productIds }, config.inventoryTimeoutMs);
+    return new Map(res.items.map((i) => [i.productId, Number(i.available)]));
+  },
+  (err) => {
+    degraded.inc({ reason: 'inventory_unavailable' });
+    log.warn('inventory degraded: availability reported as 0', { err: (err as grpc.ServiceError).details ?? String(err) });
+  },
+);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -57,21 +78,20 @@ function fromGrpc(err: unknown): GraphQLError {
   return new GraphQLError(code === 'INTERNAL' ? 'internal error' : e.details, { extensions: { code } });
 }
 
-interface ProductRow { id: string; sku: string; name: string; category: string; price_cents: string; available: string }
-// 商品读路径的公共 SELECT：可售库存按商品在各仓汇总。用 ops.v_product_available（0025，按 product_id 分组，
-// 条件下推后只走 stock (product_id, warehouse_id) 唯一索引）；旧写法经 v_stock_levels 按 sku 再关联 products / warehouses，
-// 真实数据每页 20 个商品 232 → 100 buffer。%s 是 WHERE 条件（列表 / 搜索 / 详情只看在售商品），%o 是排序 / 分页。
+interface ProductRow { id: string; sku: string; name: string; category: string; price_cents: string }
+// 商品读路径的公共 SELECT（只读 catalog）。可售量不在 SQL 里：由 Product.available 字段解析器经 inventory gRPC 批量获取，
+// 所以商品目录缓存里只有目录字段，可售量每次现取（拆分前用 ops.v_product_available 子查询，见 docs/db-performance.md B 项）。
+// %s 是 WHERE 条件（列表 / 搜索 / 详情只看在售商品），%o 是排序 / 分页。
 const PRODUCT_SELECT = `
-  SELECT p.id, p.sku, p.name, p.category, p.price_cents,
-         coalesce((SELECT a.available FROM ops.v_product_available a WHERE a.product_id = p.id), 0) AS available
+  SELECT p.id, p.sku, p.name, p.category, p.price_cents
     FROM catalog.products p
    WHERE %s
    %o`;
 const productSql = (where: string, tail: string) => PRODUCT_SELECT.replace('%s', where).replace('%o', tail);
 const toProduct = (r: ProductRow) => ({
-  id: r.id, sku: r.sku, name: r.name, category: r.category,
-  priceCents: Number(r.price_cents), available: Number(r.available),
+  id: r.id, sku: r.sku, name: r.name, category: r.category, priceCents: Number(r.price_cents),
 });
+
 /** 每页条数：默认 20，最多 50（不再一次返回全部商品：真实数据 2 万 SKU 时整表 + 逐个推荐要数秒，见 docs/db-performance.md） */
 const pageSize = (n: number | undefined) => Math.min(Math.max(n ?? 20, 1), 50);
 
@@ -129,7 +149,7 @@ export const resolvers = {
     products: async (_: unknown, a: { category?: string | null; after?: string | null; limit?: number }) => {
       const limit = pageSize(a.limit);
       const after = a.after ?? '';
-      const key = `bff:products:v2:${a.category ?? '*'}:${after}:${limit}`;
+      const key = `bff:products:v3:${a.category ?? '*'}:${after}:${limit}`;
       return productCache.get(key, async () => {
         if (a.category) {
           const leaves = await leafCategories(a.category);
@@ -165,7 +185,7 @@ export const resolvers = {
     },
     product: async (_: unknown, { id }: { id: string }) => {
       if (!UUID.test(id)) return null;
-      return productCache.get(`bff:product:v1:${id}`, async () => {
+      return productCache.get(`bff:product:v2:${id}`, async () => {
         const rows = await query<ProductRow>(productSql('p.active AND p.id = $1', ''), [id]);
         return rows[0] ? toProduct(rows[0]) : null;
       });
@@ -173,22 +193,15 @@ export const resolvers = {
     order: async (_: unknown, { id }: { id: string }, ctx: Ctx) => loadOrder(ctx, id),
     myOrders: async (_: unknown, { limit }: { limit: number }, ctx: Ctx) => {
       const customerId = requireCustomer(ctx);
-      const rows = await withCustomer(customerId, (c) =>
-        c.query<{ id: string; status: string; total_cents: string; item_count: string; created_at: Date }>(
-          // 先取“最近 N 单”，再按单聚合明细件数：orders 的 RLS（orders_bff_own）把范围限定在当前客户，
-          // (customer_id, created_at DESC) 索引直接给出顺序，LIMIT 读够 N 条就停。
-          // 不再用 v_order_summary：它先 GROUP BY 客户的全部订单再排序取前 N，成本随该客户历史订单数线性增长
-          // （前后对比见 docs/db-performance.md）。
-          // LATERAL：https://www.postgresql.org/docs/19/queries-table-expressions.html#QUERIES-LATERAL
-          `SELECT o.id, o.status, o.total_cents, coalesce(i.item_count, 0) AS item_count, o.created_at
-             FROM order_svc.orders o
-             LEFT JOIN LATERAL (SELECT sum(quantity) AS item_count
-                                  FROM order_svc.order_items WHERE order_id = o.id) i ON true
-            ORDER BY o.created_at DESC
-            LIMIT $1`, [Math.min(Math.max(limit, 1), 50)]));
-      return rows.rows.map((r) => ({
-        id: r.id, status: r.status, totalCents: Number(r.total_cents),
-        itemCount: Number(r.item_count), createdAt: r.created_at.toISOString(),
+      let res: { orders: OrderSummaryMsg[] };
+      try {
+        res = await unary(orderClient, 'listCustomerOrders',
+          { customerId, limit: Math.min(Math.max(limit, 1), 50) }, config.orderTimeoutMs);
+      } catch (e) {
+        throw fromGrpc(e);
+      }
+      return res.orders.map((o) => ({
+        id: o.orderId, status: o.status, totalCents: Number(o.totalCents), itemCount: o.itemCount, createdAt: o.createdAt,
       }));
     },
     taskStatus: async () => {
@@ -217,6 +230,7 @@ export const resolvers = {
   },
 
   Product: {
+    available: (p: { id: string }) => availability.load(p.id),
     similar: async (p: { id: string }, { limit }: { limit: number }) => {
       try {
         const res = await unary<object, { products: SimilarMsg[] }>(recommendationClient, 'similar',
@@ -231,12 +245,16 @@ export const resolvers = {
   },
 
   Order: {
+    // 归属由 order 服务校验（请求带 customer_id，不属于该客户时返回空列表）
     timeline: async (o: { id: string; customerId: string }) => {
-      const rows = await withCustomer(o.customerId, (c) =>
-        c.query<{ from_status: string | null; to_status: string; changed_at: Date; changed_by: string }>(
-          'SELECT * FROM order_svc.order_timeline($1)', [o.id]));
-      return rows.rows.map((r) => ({
-        fromStatus: r.from_status, toStatus: r.to_status, changedAt: r.changed_at.toISOString(), changedBy: r.changed_by,
+      let res: { changes: StatusChangeMsg[] };
+      try {
+        res = await unary(orderClient, 'getOrderTimeline', { orderId: o.id, customerId: o.customerId }, config.orderTimeoutMs);
+      } catch (e) {
+        throw fromGrpc(e);
+      }
+      return res.changes.map((c) => ({
+        fromStatus: c.fromStatus === '' ? null : c.fromStatus, toStatus: c.toStatus, changedAt: c.changedAt, changedBy: c.changedBy,
       }));
     },
   },

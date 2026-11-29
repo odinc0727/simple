@@ -39,6 +39,9 @@ spec:
               valueFrom: { secretKeyRef: { name: simple-secrets, key: REDIS_PASSWORD } }
             - name: ORDER_ADDR
               value: "dns:///order:9090"
+            # 商品可售量（inventory GetAvailability）；超时 / 不可用时按 0 降级，见 services/bff/src/availability.ts
+            - name: INVENTORY_ADDR
+              value: "dns:///inventory:9090"
             - name: RECOMMENDATION_ADDR
               value: "dns:///recommendation:8004"
             - name: PAYMENT_SIMULATOR
