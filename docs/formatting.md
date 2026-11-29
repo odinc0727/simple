@@ -29,8 +29,9 @@ Go 社区工具（`go vet`、`gopls`、代码审查）都默认代码已经过 g
 
 - ruff 的 `E111` / `E114` / `E117`（缩进必须是 4 的倍数 / 过度缩进）、`W191`（tab 缩进）、`E501`（行宽）与格式化器的职责重叠，
   在 `ruff.toml` 里显式关闭（https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules）。
-- `ruff format` 按 `target-version = "py315"` 输出，可能使用 Python 3.14+ 语法（如不带括号的 `except A, B:`，PEP 758），
-  与运行时一致。
+- `ruff.toml` 的 `target-version = "py312"`：`scripts/`、`e2e/` 下的脚本由宿主机 `python3` 直接运行（GitHub ubuntu-24.04
+  runner 为 3.12），格式化不能输出 3.14+ 才有的语法（PEP 758 不带括号的 `except A, B:`）；`ruff check` 在该目标版本下会把
+  这类语法报为错误。只在 3.15 容器里运行的 `services/notification` 在自己的 `pyproject.toml` 里设 `py315`。
 - clang-format 会按 Google 风格重排 `#include` 分组（系统头 → 第三方 → 本项目），并把超过 120 列的注释与字符串字面量拆行
   （相邻字符串字面量在编译期拼接，语义不变）。
 

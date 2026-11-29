@@ -126,7 +126,7 @@ def collect_urls(files: list[Path]) -> dict[str, list[str]]:
         for f in files:
                 try:
                         text = f.read_text(encoding="utf-8")
-                except UnicodeDecodeError, FileNotFoundError:
+                except (UnicodeDecodeError, FileNotFoundError):
                         continue
                 for u in URL_RE.findall(text):
                         u = URL_STOP.split(u, 1)[0].rstrip(".:'*")

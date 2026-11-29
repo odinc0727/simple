@@ -137,7 +137,7 @@ class K8s:
                                 )
                                 if ready and created >= killed - 1:
                                         return time.time() - t0
-                        except json.JSONDecodeError, KeyError:
+                        except (json.JSONDecodeError, KeyError):
                                 pass
                         time.sleep(1)
                 raise RuntimeError(f"pod {pod} not ready after {timeout}s")
@@ -188,7 +188,7 @@ class K8s:
                 )
                 try:
                         items = json.loads(out)["items"]
-                except json.JSONDecodeError, KeyError:
+                except (json.JSONDecodeError, KeyError):
                         return False
                 return any(
                         e.get("targetRef", {}).get("name") == leader and e.get("conditions", {}).get("ready")

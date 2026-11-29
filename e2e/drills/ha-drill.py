@@ -395,7 +395,7 @@ def drill(env, target: str, rate: int, duration: int, kill_at: int, restore_afte
                                 "rabbitmq": lambda: env.rmq_recovered(victim),
                                 "kafka": lambda: env.kafka_recovered(victim, extra),
                         }[target]()
-                except RuntimeError, subprocess.TimeoutExpired:
+                except (RuntimeError, subprocess.TimeoutExpired):
                         ok = False
                 if ok:
                         recovered = time.time() - kill_ts
@@ -421,7 +421,7 @@ def drill(env, target: str, rate: int, duration: int, kill_at: int, restore_afte
         for _ in range(60):
                 try:
                         rec = [int(x) for x in env.psql(reconcile_sql(run_id)).split("|")]
-                except RuntimeError, subprocess.TimeoutExpired, ValueError:
+                except (RuntimeError, subprocess.TimeoutExpired, ValueError):
                         rec = None
                 if rec and all(v == 0 for v in rec[2:]):
                         break
