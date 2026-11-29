@@ -57,6 +57,7 @@
 | HAProxy | **3.4.8**（镜像 `haproxy:3.4.8-alpine`） | https://www.haproxy.org/ ；https://hub.docker.com/_/haproxy |
 | CloudNativePG（K8S PostgreSQL Operator） | **1.30.2**（清单 `cnpg-1.30.2.yaml`，镜像 `ghcr.io/cloudnative-pg/cloudnative-pg:1.30.2`） | https://github.com/cloudnative-pg/cloudnative-pg/releases ；https://cloudnative-pg.io/docs/1.30/ |
 | cert-manager（K8S；RabbitMQ Cluster Operator 2.20+ 依赖） | **v1.21.3**（清单 `https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml`） | https://github.com/cert-manager/cert-manager/releases ；https://cert-manager.io/docs/installation/kubectl/ |
+| metrics-server（K8S HPA 的资源指标来源；kind 上追加 `--kubelet-insecure-tls`） | **v0.9.1**（`https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.9.1/components.yaml`） | https://github.com/kubernetes-sigs/metrics-server/releases ；https://github.com/kubernetes-sigs/metrics-server#configuration |
 | RabbitMQ Cluster Operator（K8S） | **2.23.3**（清单 `https://github.com/rabbitmq/cluster-operator/releases/download/v2.23.3/cluster-operator.yml`，镜像 `ghcr.io/rabbitmq/cluster-operator:2.23.3`） | https://github.com/rabbitmq/cluster-operator/releases ；https://www.rabbitmq.com/kubernetes/operator/install-operator |
 
 ## Gateway API（入口与网格路由，核实日期 2026-11-27，Asia/Shanghai）

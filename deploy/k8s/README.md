@@ -308,16 +308,30 @@ kubectl -n monitoring delete pod -l app.kubernetes.io/name=prometheus
 | 杀 APISIX Pod（优雅删除） | 33015 | 0 | 13.80 ms | 227 ms | 0 | OK |
 | 杀 APISIX Pod（强制） | 33037 | 0 | 13.23 ms | 336 ms | 20 | OK |
 
-kind 在 300/s 下没有资源问题（k6 `vus_max` 50）。杀 Pod 期间没有请求失败，入口网关到 APISIX 的 `upstream_rq_retry` 为 0：入口网关到 APISIX 的重试计数没有增长（只能说明这几次演练里没有需要重试的连接失败，没有分析原因）——这一点**没有**证明重试本身在入口网关上生效（只证明了清单与 Envoy 配置里有它）。
+kind 在 300/s 下没有资源问题（k6 `vus_max` 50）。杀 Pod 期间没有请求失败，入口网关到 APISIX 的 `upstream_rq_retry` 为 0：杀 Pod 的演练里没有触发需要重试的连接失败，所以这几次**没有**证明重试生效。
+后补的专项演练见本节末尾“入口网关重试实证”。
 替换 Pod 3–4 秒内 Ready。强制删除时的 20 余个 dropped_iterations 是 k6 在该瞬间的发压延迟，不是失败。
+
+**入口网关重试实证**（`scripts/ingress-retry-drill.sh`，2026-11-27）：在一个 APISIX Pod 的网络命名空间里加 nftables 规则，对 15006（sidecar 入站端口）的新建 TCP 连接回 RST，
+入口网关看到的是 connect-failure，由 HTTPRoute 的 retry 换到另一个副本（Pod 仍 Ready，不会被摘除）。200 请求/s × 60s（只读 `{ __typename }`）：
+
+| 组 | 请求 | 失败 | `upstream_rq_retry` | `retry_success` | `retry_limit_exceeded` |
+|---|---|---|---|---|---|
+| 对照（`NO_FAULT=1`） | 12001 | 0 | +0 | +0 | +0 |
+| 注入故障 第 1 次 | 12001 | 10 | +6730 | +6410 | — |
+| 注入故障 第 2 次 | 12000 | 17（0.14%） | +6650 | +6331 | +17 |
+
+注入期间被拒绝的新连接 6667 个；重试次数约占请求数的 55%，其中 95% 以上重试成功，请求最终失败 0.08–0.14%，失败数与 `retry_limit_exceeded`（重试次数耗尽）吻合；
+耗尽的具体原因没有进一步分析（`previous_hosts` 谓词只是尽量避开已试过的主机，选不到时会退回原主机）。
+Envoy 配置里实际的 `retry_on` 为 `connect-failure,refused-stream,unavailable,cancelled`，`num_retries: 2`，主机谓词 `previous_hosts`（config_dump 实测）。
 
 **告警实弹**：APISIX 缩到 0：`ApisixDown`、`KubeDeploymentScaledToZero` 触发；约 90 秒后新的 `IngressGateway5xxRate` firing 并到达 alert-sink（入口网关对 APISIX 的 `503 UH`）；恢复副本后入口 200。
 
 ## 13. 未验证 / 限制
 
 - 观测组件已改用 PVC（见第 11 节“观测数据持久化”），但仍是单副本 + 节点本地盘（local-path）；生产应让 Tempo / Loki 使用对象存储、Prometheus 用远端存储或 Thanos / Mimir。
-- Secret 由 `scripts/k8s-secrets.sh` 从开发机上的 `.env` 创建，etcd 未开启静态加密；生产做法（External Secrets Operator / Vault）见 docs/secrets.md。
-- Gateway API：入口只有明文 HTTP 监听器（kind 只绑定 127.0.0.1）；没有 HTTPS / 证书。没有在入口网关上单独证明重试生效（见第 12 节）。
+- Secret 由 `scripts/k8s-secrets.sh` 从开发机上的 `.env` 创建。etcd 静态加密已在 kind 上开启（secretbox，密钥在 gitignore 的 `deploy/k8s/kind/.encryption/`，k8s-up.sh 生成；实测 etcd 中 34 个 Secret 全部带 `k8s:enc:secretbox:v1:` 前缀）；密钥与集群同在开发机上，生产做法（KMS provider / External Secrets Operator / Vault）见 docs/secrets.md。
+- Gateway API：入口有 HTTP（18080）和 HTTPS（18443，cert-manager 本地 CA 签发，`curl --cacert` 实测 200 / HTTP/2 / TLS 1.3；不带 CA 时 curl 报 60）两个监听器，没有做 HTTP→HTTPS 跳转（kind 只绑定 127.0.0.1，演示脚本仍走 HTTP）。证书是本地 CA，不被任何浏览器默认信任。
 - 没有做"迁移前 / 后同条件"的 p95 对比；没有验证 Gateway API 的权重分流（原来就没有这类路由）。
-- 入口网关的 HPA 没有配置（固定 2 副本）。
-- 备份 PVC `postgres-backups` 只有 2Gi，而 medium 数据集一次 `pg_dump` 就是 717 MB、保留 7 份——真实数据量下会写满；需要扩容或减少保留份数。
+- HPA 已为 10 个无状态服务、APISIX、入口网关配置（CPU 80%，ContainerResource）；analytics（Kafka 消费者，扩容受分区数限制）和 postgres-exporter 没有 HPA；消费者类服务按 CPU 扩容并不对应队列积压，需要 KEDA 之类按 lag 扩容，未做。kind 8 核 box 上纯下单约 100 单/s 无失败、150 单/s 开始因库存预留超时失败（见 docs/runbooks/load-testing.md），HPA 扩到 3 副本也没能改变这一点。
+- 备份 PVC `postgres-backups` 已按实测 dump（medium 数据集 628 MiB）扩到 8Gi，并有 `BUDGET_MB` 预算裁剪（见 docs/runbooks/backup-restore.md）；kind 的 local-path 不强制 PVC 容量，真正的上限由预算脚本保证，生产存储类需自行验证配额。
