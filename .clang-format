@@ -1,0 +1,18 @@
+BasedOnStyle: Google
+ColumnLimit: 120
+
+IndentWidth: 8
+ContinuationIndentWidth: 8
+AccessModifierOffset: -8
+IndentAccessModifiers: false
+
+AlignConsecutiveAssignments: Consecutive
+# AlignConsecutiveDeclarations: Consecutive
+AlignTrailingComments:
+  Kind: Always
+
+DerivePointerAlignment: false
+PointerAlignment: Left
+
+BreakBeforeBraces: Attach
+AllowShortFunctionsOnASingleLine: Empty

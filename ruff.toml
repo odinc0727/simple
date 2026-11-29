@@ -1,14 +1,28 @@
-# Ruff（Python lint）配置：https://docs.astral.sh/ruff/configuration/
-# CI：scripts/ci/lint.sh 用 ghcr.io/astral-sh/ruff:0.17.6 镜像运行，宿主机无需安装 Python 工具
+# Ruff（Python lint + 格式化）配置：https://docs.astral.sh/ruff/configuration/
+# CI：scripts/ci/lint.sh、scripts/format.sh 用 ghcr.io/astral-sh/ruff:0.17.6 镜像运行，宿主机无需安装 Python 工具
 target-version = "py315"     # 与运行时一致（python:3.15.2-slim-trixie）
-line-length = 140
+# 仓库统一 8 空格缩进（与 C/C++ 的 .clang-format 一致）、行宽 120
+#   https://docs.astral.sh/ruff/settings/#indent-width  https://docs.astral.sh/ruff/settings/#line-length
+indent-width = 8
+line-length = 120
+
+[format]
+# ruff format（Black 兼容风格）：双引号、魔法尾逗号；缩进与行宽取上面的全局设置
+#   https://docs.astral.sh/ruff/formatter/
+quote-style = "double"
 
 [lint]
 # 在默认规则（E4/E7/E9/F 等）之外：导入排序、pyupgrade、bugbear、简化、Ruff 自有规则
 #   规则列表：https://docs.astral.sh/ruff/rules/
 extend-select = ["I", "UP", "B", "SIM", "RUF"]
 # 中文注释 / 文档字符串里的全角标点（，：（））不是笔误，关闭“易混淆字符”检查
-ignore = ["RUF001", "RUF002", "RUF003"]
+ignore = [
+    "RUF001", "RUF002", "RUF003",
+    # 与格式化器冲突的规则（https://docs.astral.sh/ruff/formatter/#conflicting-lint-rules）：
+    #   E111 / E114 要求缩进是 4 的倍数（8 空格本身满足，但续行等场景与格式化器判定不同）、E117 过度缩进、
+    #   W191 tab 缩进、E501 行宽（由格式化器负责）。默认规则集不含它们，这里显式关闭，防止以后扩大 select 时冲突。
+    "E111", "E114", "E117", "W191", "E501",
+]
 
 [lint.isort]
 known-first-party = ["notification"]

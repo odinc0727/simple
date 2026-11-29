@@ -199,6 +199,8 @@ docker compose -f deploy/compose/compose.yaml stop recommendation
 | unit | `scripts/ci/unit.sh` | 各服务 `ci.sh test`；有数据库的服务 `ci.sh it`（临时 PostgreSQL 跑完全部迁移，以本服务角色执行）；平台 Go 库、维护进程；迁移测试 `platform/db/test-migrations.sh`；脚本与数据集生成器测试 |
 | compose-smoke | `scripts/ci/compose-smoke.sh --fresh --down` | 构建基础镜像 → `compose-up.sh --profile obs`（随机生成本次密钥）→ REST / GraphQL 冒烟、db-check、事件负载按 schema 校验、链路；失败时打印容器状态与日志 |
 
+代码格式（C/C++ clang-format、Python ruff format 8 空格，Go gofmt）：`scripts/format.sh [--check]`，规则与原因见 [docs/formatting.md](docs/formatting.md)。
+
 本地验证：直接运行上述脚本；或用 [act](https://nektosact.com/) 跑 lint / unit
 （`act -j lint --bind -P ubuntu-24.04=catthehacker/ubuntu:act-24.04`，`--bind` 让容器内 `docker run -v $PWD` 的路径与宿主一致）。
 外部链接（需要外网）：`python3 scripts/check-links.py`（检查全部受版本控制文件中的 URL，跳过本地地址与需登录的站点）。
