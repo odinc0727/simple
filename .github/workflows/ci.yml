@@ -62,6 +62,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        with:
+          # platform/db/test-migrations.sh 用 git archive 取旧迁移的基线提交 5df55ab 做升级测试，浅克隆里没有它
+          fetch-depth: 0
       - run: scripts/ci/unit.sh
 
   compose-smoke:
