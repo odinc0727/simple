@@ -37,12 +37,13 @@ INSERT INTO order_svc.order_items (order_id, product_id, quantity, unit_price_ce
 VALUES ('019abb00-0000-7000-8000-00000000f001', uuidv7(), 1, 100);
 \set ON_ERROR_STOP on
 ROLLBACK TO SAVEPOINT fk;
-\echo '== 6. RLS：bff_reader 只能看到 app.customer_id 的订单'
+\echo '== 6. 服务边界：bff_reader 不能再直接读订单表（订单读接口走 order 的 gRPC）'
+SAVEPOINT boundary;
 SET LOCAL ROLE bff_reader;
-SET LOCAL app.customer_id = '019abb00-0000-7000-8000-000000000002';
-SELECT count(*) AS bob_sees FROM order_svc.v_order_summary;
-SET LOCAL app.customer_id = '019abb00-0000-7000-8000-000000000001';
-SELECT count(*) AS alice_sees FROM order_svc.v_order_summary;
+\set ON_ERROR_STOP off
+SELECT count(*) FROM order_svc.orders;
+\set ON_ERROR_STOP on
+ROLLBACK TO SAVEPOINT boundary;
 RESET ROLE;
 \echo '== 7. 列级权限：analyst_ro 读 email 应被拒'
 SET LOCAL ROLE analyst_ro;
@@ -53,13 +54,12 @@ SELECT email FROM catalog.customers LIMIT 1;
 \set ON_ERROR_STOP on
 ROLLBACK TO SAVEPOINT col;
 RESET ROLE;
-\echo '== 8. 物化视图 + 任务状态视图'
-SELECT report.refresh_daily_sales();
-SELECT * FROM report.mv_daily_sales;
+\echo '== 8. 任务状态视图（按平台注册表）'
 SELECT source, status, messages FROM ops.v_outbox_status;
+SELECT consumer, event_type, total FROM ops.v_inbox_status;
 ROLLBACK;
 \echo '== 9. 分区列表'
 SELECT inhparent::regclass AS parent, inhrelid::regclass AS partition
-FROM pg_inherits WHERE inhparent IN ('order_svc.order_status_history'::regclass, 'ops.outbox_archive'::regclass)
+FROM pg_inherits WHERE inhparent IN ('order_svc.order_status_history'::regclass, 'order_svc.outbox_archive'::regclass)
 ORDER BY 1, 2;
 \echo '== ALL CHECKS DONE'

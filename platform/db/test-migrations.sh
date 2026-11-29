@@ -92,6 +92,14 @@ old_runner b legacy/db/migrations > "$work/b-old.log"
 grep -q '^apply' "$work/b-old.log" && fail "previous runner re-applied migrations on a new database: $(grep '^apply' "$work/b-old.log" | head -3)"
 pass "previous migrate image is a no-op on a new database ($(grep -c '^skip' "$work/b-old.log") skipped)"
 
+if [[ -f "$work/boundary-check.sql" ]]; then
+  # 检查本身要能发现问题：旧结构（基线）上必须报出跨服务依赖
+  pgc b psql -X -tA -v ON_ERROR_STOP=1 -f /w/boundary-check.sql > "$work/b-boundary.log"
+  grep -q . "$work/b-boundary.log" || fail "boundary-check.sql found nothing on the legacy schema (check is broken)"
+  pass "boundary-check.sql flags the legacy schema: $(grep -c . "$work/b-boundary.log") violations ($(awk '{print $1}' "$work/b-boundary.log" | sort | uniq -c | awk '{printf "%s %s, ", $2, $1}' | sed 's/, $//'))"
+  sed 's/^/       /' "$work/b-boundary.log"
+fi
+
 echo "--> A: upgrade the legacy database with the new runner"
 new_runner a full > "$work/a-up.log"
 grep -q '^baseline ' "$work/a-up.log" || fail "upgrade did not baseline the owner ledgers"
