@@ -22,69 +22,69 @@ HERE = Path(__file__).resolve().parent
 
 
 def load_validators() -> dict[str, Draft202012Validator]:
-    out = {}
-    for f in sorted((HERE / "schemas").glob("*.schema.json")):
-        schema = json.loads(f.read_text(encoding="utf-8"))
-        Draft202012Validator.check_schema(schema)
-        out[f.name.removesuffix(".schema.json")] = Draft202012Validator(schema, format_checker=FormatChecker())
-    return out
+        out = {}
+        for f in sorted((HERE / "schemas").glob("*.schema.json")):
+                schema = json.loads(f.read_text(encoding="utf-8"))
+                Draft202012Validator.check_schema(schema)
+                out[f.name.removesuffix(".schema.json")] = Draft202012Validator(schema, format_checker=FormatChecker())
+        return out
 
 
 def errors(v: Draft202012Validator, doc: object) -> list[str]:
-    return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in v.iter_errors(doc)]
+        return [f"{'/'.join(map(str, e.absolute_path)) or '<root>'}: {e.message}" for e in v.iter_errors(doc)]
 
 
 def self_check(vs: dict[str, Draft202012Validator]) -> int:
-    bad = 0
-    for name, v in vs.items():
-        ex = HERE / "examples" / f"{name}.json"
-        if not ex.exists():
-            print(f"FAIL {name}: missing examples/{name}.json")
-            bad += 1
-            continue
-        doc = json.loads(ex.read_text(encoding="utf-8"))
-        if errs := errors(v, doc):
-            print(f"FAIL {name}: example invalid: {errs}")
-            bad += 1
-        for field in v.schema.get("required", []):
-            broken = {k: x for k, x in doc.items() if k != field}
-            if not errors(v, broken):
-                print(f"FAIL {name}: example without '{field}' still validates")
-                bad += 1
-        print(f"ok   {name}")
-    return bad
+        bad = 0
+        for name, v in vs.items():
+                ex = HERE / "examples" / f"{name}.json"
+                if not ex.exists():
+                        print(f"FAIL {name}: missing examples/{name}.json")
+                        bad += 1
+                        continue
+                doc = json.loads(ex.read_text(encoding="utf-8"))
+                if errs := errors(v, doc):
+                        print(f"FAIL {name}: example invalid: {errs}")
+                        bad += 1
+                for field in v.schema.get("required", []):
+                        broken = {k: x for k, x in doc.items() if k != field}
+                        if not errors(v, broken):
+                                print(f"FAIL {name}: example without '{field}' still validates")
+                                bad += 1
+                print(f"ok   {name}")
+        return bad
 
 
 def check_payloads(vs: dict[str, Draft202012Validator], path: Path) -> int:
-    bad = n = 0
-    seen: dict[str, int] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        rec = json.loads(line)
-        n += 1
-        et = rec["event_type"]
-        seen[et] = seen.get(et, 0) + 1
-        v = vs.get(et)
-        if v is None:
-            print(f"FAIL {et}: no schema in contracts/events/schemas")
-            bad += 1
-        elif errs := errors(v, rec["payload"]):
-            print(f"FAIL {et}: {errs}")
-            bad += 1
-    print(f"payloads: {n} checked {dict(sorted(seen.items()))}, {bad} invalid")
-    return bad
+        bad = n = 0
+        seen: dict[str, int] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                        continue
+                rec = json.loads(line)
+                n += 1
+                et = rec["event_type"]
+                seen[et] = seen.get(et, 0) + 1
+                v = vs.get(et)
+                if v is None:
+                        print(f"FAIL {et}: no schema in contracts/events/schemas")
+                        bad += 1
+                elif errs := errors(v, rec["payload"]):
+                        print(f"FAIL {et}: {errs}")
+                        bad += 1
+        print(f"payloads: {n} checked {dict(sorted(seen.items()))}, {bad} invalid")
+        return bad
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--payloads", type=Path)
-    a = ap.parse_args()
-    vs = load_validators()
-    bad = check_payloads(vs, a.payloads) if a.payloads else self_check(vs)
-    print("EVENTS OK" if not bad else "EVENTS FAILED")
-    return 1 if bad else 0
+        ap = argparse.ArgumentParser()
+        ap.add_argument("--payloads", type=Path)
+        a = ap.parse_args()
+        vs = load_validators()
+        bad = check_payloads(vs, a.payloads) if a.payloads else self_check(vs)
+        print("EVENTS OK" if not bad else "EVENTS FAILED")
+        return 1 if bad else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+        sys.exit(main())

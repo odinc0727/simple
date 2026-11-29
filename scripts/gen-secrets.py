@@ -60,97 +60,113 @@ RABBIT_USERS = ROOT / "deploy" / "compose" / "rabbitmq" / "users.local.json"
 
 # 与迁移中创建的 LOGIN 角色一一对应：platform/db/migrations/0001.1、0012.1、0014.1、0015、0027（登录角色由平台统一创建）
 DB_ROLES = (
-    "order_svc", "inventory_svc", "pricing_svc", "notification_svc", "bff_reader",
-    "analyst_ro", "payment_svc", "recommendation_svc", "analytics_svc",
-    "postgres_exporter",  # 0015：监控专用角色（pg_monitor）
-    "maintenance_svc",  # 0027：平台维护进程（platform/db/maintenance），只能执行 ops.run_retention
+        "order_svc",
+        "inventory_svc",
+        "pricing_svc",
+        "notification_svc",
+        "bff_reader",
+        "analyst_ro",
+        "payment_svc",
+        "recommendation_svc",
+        "analytics_svc",
+        "postgres_exporter",  # 0015：监控专用角色（pg_monitor）
+        "maintenance_svc",  # 0027：平台维护进程（platform/db/maintenance），只能执行 ops.run_retention
 )
 
 
 def wanted() -> dict[str, str]:
-    """全部变量及其“新值”（只在缺失或 --rotate 时使用）。"""
-    v = {"POSTGRES_PASSWORD": secrets.token_hex(16)}
-    v |= {f"DB_PASSWORD_{r.upper()}": secrets.token_hex(16) for r in DB_ROLES}
-    v |= {
-        "RABBITMQ_USER": "simple",
-        "RABBITMQ_PASSWORD": secrets.token_hex(16),
-        "PAYMENT_HMAC_SECRET": secrets.token_hex(32),
-        "GRAFANA_ADMIN_PASSWORD": secrets.token_hex(12),
-        "LOADTEST_KEY": "lt-" + secrets.token_hex(16),
-        "REPLICATION_PASSWORD": secrets.token_hex(16),
-        "PATRONI_RESTAPI_PASSWORD": secrets.token_hex(16),
-        "REDIS_PASSWORD": secrets.token_hex(16),
-        "RABBITMQ_ERLANG_COOKIE": secrets.token_hex(24).upper(),
-    }
-    return v
+        """全部变量及其“新值”（只在缺失或 --rotate 时使用）。"""
+        v = {"POSTGRES_PASSWORD": secrets.token_hex(16)}
+        v |= {f"DB_PASSWORD_{r.upper()}": secrets.token_hex(16) for r in DB_ROLES}
+        v |= {
+                "RABBITMQ_USER": "simple",
+                "RABBITMQ_PASSWORD": secrets.token_hex(16),
+                "PAYMENT_HMAC_SECRET": secrets.token_hex(32),
+                "GRAFANA_ADMIN_PASSWORD": secrets.token_hex(12),
+                "LOADTEST_KEY": "lt-" + secrets.token_hex(16),
+                "REPLICATION_PASSWORD": secrets.token_hex(16),
+                "PATRONI_RESTAPI_PASSWORD": secrets.token_hex(16),
+                "REDIS_PASSWORD": secrets.token_hex(16),
+                "RABBITMQ_ERLANG_COOKIE": secrets.token_hex(24).upper(),
+        }
+        return v
 
 
 def read_env(path: Path) -> dict[str, str]:
-    """读取 KEY=VALUE 格式（忽略空行与 # 注释），与 Compose / kubectl --from-env-file 的子集兼容。"""
-    out: dict[str, str] = {}
-    if path.exists():
-        for line in path.read_text().splitlines():
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, _, val = line.partition("=")
-                out[k.strip()] = val.strip()
-    return out
+        """读取 KEY=VALUE 格式（忽略空行与 # 注释），与 Compose / kubectl --from-env-file 的子集兼容。"""
+        out: dict[str, str] = {}
+        if path.exists():
+                for line in path.read_text().splitlines():
+                        line = line.strip()
+                        if line and not line.startswith("#") and "=" in line:
+                                k, _, val = line.partition("=")
+                                out[k.strip()] = val.strip()
+        return out
 
 
 def rabbit_hash(password: str) -> str:
-    """rabbit_password_hashing_sha256：base64(salt(4 字节) + sha256(salt + 密码))。"""
-    salt = secrets.token_bytes(4)
-    return base64.b64encode(salt + hashlib.sha256(salt + password.encode()).digest()).decode()
+        """rabbit_password_hashing_sha256：base64(salt(4 字节) + sha256(salt + 密码))。"""
+        salt = secrets.token_bytes(4)
+        return base64.b64encode(salt + hashlib.sha256(salt + password.encode()).digest()).decode()
 
 
 def write_private(path: Path, text: str) -> None:
-    """以 0600 权限原子写入（先写临时文件再 rename），避免其他本地用户读取。"""
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    os.replace(tmp, path)
-    # RabbitMQ 容器以 uid 999 运行并只读挂载本文件；0644 让容器内可读（内容只有加盐哈希，没有明文）
-    if path == RABBIT_USERS:
-        path.chmod(0o644)
+        """以 0600 权限原子写入（先写临时文件再 rename），避免其他本地用户读取。"""
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+                f.write(text)
+        os.replace(tmp, path)
+        # RabbitMQ 容器以 uid 999 运行并只读挂载本文件；0644 让容器内可读（内容只有加盐哈希，没有明文）
+        if path == RABBIT_USERS:
+                path.chmod(0o644)
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--rotate", action="store_true", help="重新生成全部值（覆盖已有 .env）")
-    args = ap.parse_args()
+        ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+        ap.add_argument("--rotate", action="store_true", help="重新生成全部值（覆盖已有 .env）")
+        args = ap.parse_args()
 
-    current = {} if args.rotate else read_env(ENV_FILE)
-    new = wanted()
-    merged = {k: current.get(k) or new[k] for k in new}
-    added = [k for k in new if k not in current]
+        current = {} if args.rotate else read_env(ENV_FILE)
+        new = wanted()
+        merged = {k: current.get(k) or new[k] for k in new}
+        added = [k for k in new if k not in current]
 
-    lines = [
-        "# 由 scripts/gen-secrets.py 生成 —— 仅本地开发，已被 .gitignore 忽略，切勿提交。",
-        "# Compose 自动读取本文件做变量插值；scripts/k8s-secrets.sh 据此创建 K8S Secret。",
-        *(f"{k}={merged[k]}" for k in new),
-        "",
-    ]
-    write_private(ENV_FILE, "\n".join(lines))
+        lines = [
+                "# 由 scripts/gen-secrets.py 生成 —— 仅本地开发，已被 .gitignore 忽略，切勿提交。",
+                "# Compose 自动读取本文件做变量插值；scripts/k8s-secrets.sh 据此创建 K8S Secret。",
+                *(f"{k}={merged[k]}" for k in new),
+                "",
+        ]
+        write_private(ENV_FILE, "\n".join(lines))
 
-    users = {
-        "users": [{
-            "name": merged["RABBITMQ_USER"],
-            "password_hash": rabbit_hash(merged["RABBITMQ_PASSWORD"]),
-            "hashing_algorithm": "rabbit_password_hashing_sha256",
-            "tags": ["administrator"],
-        }],
-        "permissions": [{
-            "user": merged["RABBITMQ_USER"], "vhost": "/",
-            "configure": ".*", "write": ".*", "read": ".*",
-        }],
-    }
-    write_private(RABBIT_USERS, json.dumps(users, indent=2) + "\n")
+        users = {
+                "users": [
+                        {
+                                "name": merged["RABBITMQ_USER"],
+                                "password_hash": rabbit_hash(merged["RABBITMQ_PASSWORD"]),
+                                "hashing_algorithm": "rabbit_password_hashing_sha256",
+                                "tags": ["administrator"],
+                        }
+                ],
+                "permissions": [
+                        {
+                                "user": merged["RABBITMQ_USER"],
+                                "vhost": "/",
+                                "configure": ".*",
+                                "write": ".*",
+                                "read": ".*",
+                        }
+                ],
+        }
+        write_private(RABBIT_USERS, json.dumps(users, indent=2) + "\n")
 
-    print(f"{ENV_FILE.relative_to(ROOT)}: {'全部重新生成' if args.rotate else ('新增 ' + ', '.join(added) if added else '已存在，保持不变')}")
-    print(f"{RABBIT_USERS.relative_to(ROOT)}: 已渲染（用户 {merged['RABBITMQ_USER']}）")
-    return 0
+        print(
+                f"{ENV_FILE.relative_to(ROOT)}: {'全部重新生成' if args.rotate else ('新增 ' + ', '.join(added) if added else '已存在，保持不变')}"
+        )
+        print(f"{RABBIT_USERS.relative_to(ROOT)}: 已渲染（用户 {merged['RABBITMQ_USER']}）")
+        return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+        sys.exit(main())

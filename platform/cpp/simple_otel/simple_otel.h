@@ -28,13 +28,13 @@
 // =============================================================================
 #pragma once
 
-#include <string>
-#include <string_view>
-
 #include <brpc/controller.h>
 #include <opentelemetry/nostd/shared_ptr.h>
 #include <opentelemetry/trace/span.h>
 #include <opentelemetry/trace/span_context.h>
+
+#include <string>
+#include <string_view>
 
 namespace simple_otel {
 
@@ -47,31 +47,37 @@ std::string TraceIdHex(const opentelemetry::trace::SpanContext& ctx);
 
 class ServerSpan {
 public:
-    explicit ServerSpan(brpc::Controller* cntl);
-    ~ServerSpan();
-    ServerSpan(const ServerSpan&) = delete;
-    ServerSpan& operator=(const ServerSpan&) = delete;
+        explicit ServerSpan(brpc::Controller* cntl);
+        ~ServerSpan();
+        ServerSpan(const ServerSpan&)            = delete;
+        ServerSpan& operator=(const ServerSpan&) = delete;
 
-    opentelemetry::trace::Span& span() { return *span_; }
-    opentelemetry::trace::SpanContext context() const { return span_->GetContext(); }
-    std::string trace_id() const { return TraceIdHex(context()); }
+        opentelemetry::trace::Span& span() {
+                return *span_;
+        }
+        opentelemetry::trace::SpanContext context() const {
+                return span_->GetContext();
+        }
+        std::string trace_id() const {
+                return TraceIdHex(context());
+        }
 
 private:
-    brpc::Controller* cntl_;
-    opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
+        brpc::Controller* cntl_;
+        opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
 };
 
 class ClientSpan {
 public:
-    // name 形如 "simple.promotion.v1.PromotionService/Apply"；out 为下游调用的 Controller（注入 traceparent）
-    ClientSpan(const ServerSpan& parent, std::string_view name, brpc::Controller* out);
-    ~ClientSpan();
-    ClientSpan(const ClientSpan&) = delete;
-    ClientSpan& operator=(const ClientSpan&) = delete;
+        // name 形如 "simple.promotion.v1.PromotionService/Apply"；out 为下游调用的 Controller（注入 traceparent）
+        ClientSpan(const ServerSpan& parent, std::string_view name, brpc::Controller* out);
+        ~ClientSpan();
+        ClientSpan(const ClientSpan&)            = delete;
+        ClientSpan& operator=(const ClientSpan&) = delete;
 
 private:
-    brpc::Controller* out_;
-    opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
+        brpc::Controller* out_;
+        opentelemetry::nostd::shared_ptr<opentelemetry::trace::Span> span_;
 };
 
 }  // namespace simple_otel
