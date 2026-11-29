@@ -15,7 +15,6 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-GO_IMAGE=golang:1.27.4-trixie
 U=(--user "$(id -u):$(id -g)" -e HOME=/tmp)
 step() { printf '\n==> %s\n' "$*"; }
 
