@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 全仓单元 / 组件测试（本地与 .github/workflows/platform.yml 共用；只依赖 docker）
+# 全仓单元 / 组件测试（本地与 .github/workflows/ci.yml 共用；只依赖 docker）
 #   用法：scripts/ci/unit.sh
 # 服务：依次调用 services/<name>/ci.sh test（每个服务在自己的目录里、只依赖自己声明的依赖运行；
 #       各服务的 CI workflow 只跑自己的那一份）：
@@ -32,9 +32,7 @@ for svc in services/*/; do
 done
 
 step "platform/go: go test -race"
-docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e CGO_ENABLED=1 -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache \
-  -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache -v "$ROOT":/repo:ro -w /repo/platform/go golang:1.27.4-trixie \
-  go test -race -count=1 ./...
+platform/go/ci.sh test
 
 step "platform/db/maintenance: unit + integration (maintenance_svc against a migrated database)"
 platform/db/maintenance/ci.sh test

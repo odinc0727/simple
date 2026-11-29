@@ -1,0 +1,41 @@
+# =============================================================================
+# notification 服务（Python）CI
+#   路径过滤：只有本服务及其依赖变化时才运行，各服务的 CI 互不阻塞（整仓集成门禁仍是 ci.yml）。
+#   步骤只是调用 services/notification/ci.sh，与本地完全一致；runner 只需 docker。
+#   paths 过滤：https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#onpushpull_requestpull_request_targetpathspaths-ignore
+# =============================================================================
+name: svc-notification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/notification/**"
+      - "ruff.toml"
+      - ".github/workflows/svc-notification.yml"
+  pull_request:
+    paths:
+      - "services/notification/**"
+      - "ruff.toml"
+      - ".github/workflows/svc-notification.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: svc-notification-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  svc-notification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7      # https://github.com/actions/checkout
+      - name: "lint (ruff)"
+        run: services/notification/ci.sh lint
+      - name: "unit tests"
+        run: services/notification/ci.sh test
+      - name: "image"
+        run: services/notification/ci.sh build

@@ -1,0 +1,45 @@
+# =============================================================================
+# 平台层（platform/go、platform/db：迁移执行器、维护进程）CI
+#   路径过滤：只有本目录及其依赖变化时才运行，各服务的 CI 互不阻塞（整仓集成门禁仍是 ci.yml）。
+#   步骤只是调用 platform/db/*.sh 与 platform/db/maintenance/ci.sh，与本地完全一致；runner 只需 docker。
+#   paths 过滤：https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#onpushpull_requestpull_request_targetpathspaths-ignore
+# =============================================================================
+name: platform
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "platform/go/**"
+      - "platform/db/**"
+      - "services/*/migrations/**"
+      - ".github/workflows/platform.yml"
+  pull_request:
+    paths:
+      - "platform/go/**"
+      - "platform/db/**"
+      - "services/*/migrations/**"
+      - ".github/workflows/platform.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: platform-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7      # https://github.com/actions/checkout
+        with:
+          fetch-depth: 0
+      - name: "platform/go: gofmt + go vet + go test -race"
+        run: platform/go/ci.sh
+      - name: "maintenance worker: lint + unit + integration + image"
+        run: platform/db/maintenance/ci.sh all
+      - name: "migrations: fresh database + upgrade from the legacy 0001-0026 layout"
+        run: platform/db/test-migrations.sh

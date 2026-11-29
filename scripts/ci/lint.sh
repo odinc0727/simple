@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# 全仓静态检查（本地与 .github/workflows/platform.yml 共用；只依赖 docker，工具全部以固定版本镜像运行）
+# 全仓静态检查（本地与 .github/workflows/ci.yml 共用；只依赖 docker，工具全部以固定版本镜像运行）
 #   用法：scripts/ci/lint.sh
 # 每个服务的检查由它自己的 services/<name>/ci.sh lint 完成（各服务的 CI workflow 只跑自己的那一份）；
 # 这里依次调用全部服务，再加上不属于任何服务的部分：
@@ -28,9 +28,7 @@ for svc in services/*/; do
 done
 
 step "platform/go: gofmt + go vet (独立 module)"
-docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache \
-  -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache -v "$ROOT/platform/go":/src:ro -w /src "$GO_IMAGE" \
-  sh -euc 'out=$(gofmt -l .); [ -z "$out" ] || { echo "gofmt needed: $out"; exit 1; }; go vet ./...'
+platform/go/ci.sh lint
 platform/db/maintenance/ci.sh lint
 
 step "Python: ruff check (scripts, e2e, deploy/alert-sink)"

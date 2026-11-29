@@ -1,0 +1,49 @@
+# =============================================================================
+# analytics 服务（Go）CI
+#   路径过滤：只有本服务及其依赖变化时才运行，各服务的 CI 互不阻塞（整仓集成门禁仍是 ci.yml）。
+#   步骤只是调用 services/analytics/ci.sh，与本地完全一致；runner 只需 docker。
+#   paths 过滤：https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#onpushpull_requestpull_request_targetpathspaths-ignore
+# =============================================================================
+name: svc-analytics
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/analytics/**"
+      - "contracts/gen/go/**"
+      - "platform/go/**"
+      - "platform/db/**"
+      - "services/*/migrations/**"
+      - ".github/workflows/svc-analytics.yml"
+  pull_request:
+    paths:
+      - "services/analytics/**"
+      - "contracts/gen/go/**"
+      - "platform/go/**"
+      - "platform/db/**"
+      - "services/*/migrations/**"
+      - ".github/workflows/svc-analytics.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: svc-analytics-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  svc-analytics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7      # https://github.com/actions/checkout
+      - name: "lint (gofmt + go vet)"
+        run: services/analytics/ci.sh lint
+      - name: "unit tests (go test -race)"
+        run: services/analytics/ci.sh test
+      - name: "integration tests (migrated PostgreSQL, role analytics_svc)"
+        run: services/analytics/ci.sh it
+      - name: "image"
+        run: services/analytics/ci.sh build

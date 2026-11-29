@@ -1,0 +1,43 @@
+# =============================================================================
+# recommendation 服务（C++ / bRPC）CI
+#   路径过滤：只有本服务及其依赖变化时才运行，各服务的 CI 互不阻塞（整仓集成门禁仍是 ci.yml）。
+#   步骤只是调用 services/recommendation/ci.sh，与本地完全一致；runner 只需 docker。
+#   paths 过滤：https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#onpushpull_requestpull_request_targetpathspaths-ignore
+# =============================================================================
+name: svc-recommendation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/recommendation/**"
+      - "contracts/proto/**"
+      - "platform/cpp/**"
+      - ".github/workflows/svc-recommendation.yml"
+  pull_request:
+    paths:
+      - "services/recommendation/**"
+      - "contracts/proto/**"
+      - "platform/cpp/**"
+      - ".github/workflows/svc-recommendation.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: svc-recommendation-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  svc-recommendation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7      # https://github.com/actions/checkout
+      - name: "lint (compile -Wall -Wextra)"
+        run: services/recommendation/ci.sh lint
+      - name: "component tests"
+        run: services/recommendation/ci.sh test
+      - name: "image"
+        run: services/recommendation/ci.sh build
