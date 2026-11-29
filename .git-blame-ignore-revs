@@ -1,3 +1,6 @@
 # git blame 跳过的提交（只改格式、不改逻辑的大范围重排），一行一个完整 hash，见 docs/formatting.md
 #   本地：git config blame.ignoreRevsFile .git-blame-ignore-revs
 #   GitHub 自动读取：https://docs.github.com/en/repositories/working-with-files/using-files/viewing-and-understanding-files#ignore-commits-in-the-blame-view
+
+# style: format C/C++ with clang-format and Python with ruff format (8-space indent, 120 columns)
+82d8b4d918304c5217b3193e4fcbdf44fd3b6abb
