@@ -31,8 +31,9 @@ step "platform/go: gofmt + go vet (独立 module)"
 docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache \
   -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache -v "$ROOT/platform/go":/src:ro -w /src "$GO_IMAGE" \
   sh -euc 'out=$(gofmt -l .); [ -z "$out" ] || { echo "gofmt needed: $out"; exit 1; }; go vet ./...'
-for m in platform/db/maintenance; do
-  [[ -d "$m" ]] || continue
+for m in platform/db/*/go.mod; do
+  [[ -f "$m" ]] || continue
+  m="$(dirname "$m")"
   docker run --rm -e GOWORK=off -e GOFLAGS=-buildvcs=false -e GOMODCACHE=/tmp/gomod -e GOCACHE=/tmp/gocache \
     -v simple-ci-gomod:/tmp/gomod -v simple-ci-gocache:/tmp/gocache -v "$ROOT":/repo:ro -w "/repo/$m" "$GO_IMAGE" \
     sh -euc 'out=$(gofmt -l .); [ -z "$out" ] || { echo "gofmt needed: $out"; exit 1; }; go vet ./...'

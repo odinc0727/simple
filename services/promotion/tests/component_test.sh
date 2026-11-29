@@ -18,7 +18,7 @@ expect() { # 名称 期望HTTP码 RPC路径 请求JSON 需要出现在响应里�
   ok "$1"
 }
 start() {
-  "$BIN" --port=$PORT "$@" >/tmp/svc.log 2>&1 & PID=$!
+  "$BIN" --port=$PORT >/tmp/svc.log 2>&1 & PID=$!
   trap 'kill $PID 2>/dev/null || true' EXIT
   for _ in $(seq 1 50); do curl -sf "http://127.0.0.1:$PORT/health" >/dev/null && return; sleep 0.1; done
   cat /tmp/svc.log; fail "服务 50×100ms 内没有就绪"

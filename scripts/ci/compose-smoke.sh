@@ -32,8 +32,7 @@ on_exit() {
 trap on_exit EXIT
 
 step "build bRPC base images (C++ services FROM these)"
-docker build -q -t simple/brpc-base:1.18.0 platform/cpp/images/brpc-base
-docker build -q -t simple/brpc-otel-base:1.18.0-otel1.30.0 platform/cpp/images/brpc-otel-base
+platform/cpp/build-images.sh
 
 if $fresh; then
   step "fresh: compose down -v"
