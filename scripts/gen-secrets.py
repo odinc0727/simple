@@ -58,11 +58,12 @@ ROOT = Path(__file__).resolve().parent.parent
 ENV_FILE = ROOT / "deploy" / "compose" / ".env"
 RABBIT_USERS = ROOT / "deploy" / "compose" / "rabbitmq" / "users.local.json"
 
-# 与迁移中创建的 LOGIN 角色一一对应：platform/db/migrations/0001.1、0012.1、0014.1、0015（登录角色由平台统一创建）
+# 与迁移中创建的 LOGIN 角色一一对应：platform/db/migrations/0001.1、0012.1、0014.1、0015、0027（登录角色由平台统一创建）
 DB_ROLES = (
     "order_svc", "inventory_svc", "pricing_svc", "notification_svc", "bff_reader",
     "analyst_ro", "payment_svc", "recommendation_svc", "analytics_svc",
     "postgres_exporter",  # 0015：监控专用角色（pg_monitor）
+    "maintenance_svc",  # 0027：平台维护进程（platform/db/maintenance），只能执行 ops.run_retention
 )
 
 

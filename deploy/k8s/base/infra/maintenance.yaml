@@ -1,0 +1,66 @@
+# 平台数据库维护进程（platform/db/maintenance）：每分钟 CALL ops.run_retention，按各服务在 ops.*_registry 里登记的表
+#   补分区、归档已投递的 outbox、清理 inbox / ops.jobs、删除过期分区。
+# 单副本即可：过程内有事务级咨询锁，多副本时其余副本立即 skipped（滚动更新期间两个 Pod 并存也安全）。
+# 只暴露 /metrics（告警 RetentionJobStale / RetentionJobErrors），没有业务流量，所以没有 Service 之外的网格路由。
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: maintenance
+  labels: { app: maintenance }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: maintenance } }
+  template:
+    metadata:
+      labels: { app: maintenance, version: v1 }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: maintenance
+          image: simple/maintenance:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: { name: otel-env }
+          env:
+            - name: LOG_LEVEL
+              value: "info"
+            - name: RETENTION_INTERVAL
+              value: "1m"
+            # 密码来自 Secret simple-secrets（scripts/k8s-secrets.sh 从 .env 创建）
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_MAINTENANCE_SVC } }
+            - name: DATABASE_URL
+              value: "postgres://maintenance_svc:$(DB_PASSWORD)@postgres-rw:5432/simple?application_name=maintenance&pool_max_conns=2"
+          ports:
+            - { name: http, containerPort: 8080 }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          #   https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/
+          startupProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 2
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: maintenance
+  labels: { app: maintenance }
+spec:
+  selector: { app: maintenance }
+  ports:
+    - { name: http, port: 8080, targetPort: 8080, appProtocol: http }

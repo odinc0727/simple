@@ -67,7 +67,7 @@ kept 1 backups, 627 MiB of 7600 MiB budget
 
 恢复演练（同一份 627M 备份，05:36 UTC）：Job 65s 完成，
 `restored : 635686|37350|20005|26` / `live now : 635686|37344|20005|26`。outbox 比线上多 6 行是正常的：
-备份之后 order 服务每分钟把已发布的 outbox 搬到 `ops.outbox_archive`（迁移 0026 的保留任务），所以 compose 的
+备份之后 order 服务每分钟把已发布的 outbox 搬到归档表（当时是 `ops.outbox_archive`，0027 起为 `order_svc.outbox_archive`），所以 compose 的
 `restore-check` 只比较 migrations、products 和 orders，不比较 outbox。
 
 ## 灾难恢复（覆盖正式库）

@@ -63,7 +63,7 @@ months=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["months
 psql_ <<SQL
 SET ROLE app_owner;
 SELECT ops.ensure_monthly_partitions('order_svc.order_status_history', $months, 3);
-SELECT ops.ensure_monthly_partitions('ops.outbox_archive', $months, 3);
+SELECT ops.ensure_monthly_partitions('order_svc.outbox_archive', $months, 3);
 SQL
 
 step "COPY ($jobs parallel)"
@@ -111,10 +111,9 @@ echo "$res"
 if awk -F' \\| ' '$2 != 0 {bad=1} END {exit !bad}' <<<"$res"; then echo "VERIFY FAILED" >&2; exit 1; fi
 verify_s=$((SECONDS - t))
 
-step "VACUUM (ANALYZE) + refresh report.mv_daily_sales"
+step "VACUUM (ANALYZE)"
 t=$SECONDS
 psql_ -c "VACUUM (ANALYZE)" </dev/null
-psql_ -c "SELECT report.refresh_daily_sales()" </dev/null
 vac_s=$((SECONDS - t))
 
 step "export e2e/loadtest/data/hot.json (k6 hot products / customers)"

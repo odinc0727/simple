@@ -5,7 +5,7 @@
   python3 e2e/seed/gen_dataset.py --scale medium --out /tmp/simple-seed-medium [--end 2026-11-26T10:00:00Z]
 
 输出目录里每张表一个 COPY text 格式文件（<schema>.<table>.tsv）以及 manifest.json（列清单、行数、时间窗口）。
-加载由 e2e/seed/seed-load.sh 完成（COPY 批量导入 → 校验外键/不变量 → VACUUM ANALYZE → 刷新物化视图）。
+加载由 e2e/seed/seed-load.sh 完成（COPY 批量导入 → 校验外键/不变量 → VACUUM ANALYZE）。
 生成的数据文件体积大（medium 约 2 GB），不入库；只入库生成器本身。
 
 数据口径（详见 docs/db-performance.md「数据集」一节）：
@@ -16,7 +16,7 @@
           商品按 Zipf(0.8) 热度 × 类目需求权重抽样；客户活跃度对数正态（少数客户贡献大部分订单）
   - 状态：约 4% 未支付超时取消、5% 支付失败取消、1.5% 支付后发货前取消，其余 已支付→已发货→已完成（受窗口末尾截断）
   - 事件：order.created / order.paid / order.cancelled、payment.succeeded / payment.failed 按真实链路写 outbox、
-          各消费者 inbox、通知、预占、analytics 日聚合；1 天前已投递的 order outbox 已被归档到 ops.outbox_archive（与线上归档任务一致）；
+          各消费者 inbox、通知、预占、analytics 日聚合；1 天前已投递的 order outbox 已被归档到 order_svc.outbox_archive（与线上归档任务一致）；
           ops.jobs 按线上节奏回填（release_expired 每 30s、archive_outbox 每 60s）
   - 主键全部是 UUIDv7，时间戳部分等于该行的业务时间（RFC 9562 §5.7）
   - 个人信息全部虚构：姓名为常见姓 + 随机用字组合，邮箱在保留域名 example.org 下（RFC 2606）
@@ -340,7 +340,7 @@ def main() -> None:
     ob_cols = ["id", "aggregate_type", "aggregate_id", "event_type", "payload", "headers", "status", "attempt_count",
                "available_at", "last_error", "created_at", "published_at", "kafka_published_at"]
     t_ob = table("order_svc.outbox", ob_cols)
-    t_arch = table("ops.outbox_archive", ob_cols)
+    t_arch = table("order_svc.outbox_archive", ob_cols)
     t_res = table("inventory_svc.reservations", ["id", "order_id", "product_id", "warehouse_id", "quantity", "status",
                                                  "distance_m", "expires_at", "created_at", "updated_at"])
     t_pay = table("payment_svc.payments", ["id", "order_id", "amount_cents", "status", "provider", "provider_txn_id", "raw", "created_at"])

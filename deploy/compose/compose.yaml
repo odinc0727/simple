@@ -220,6 +220,7 @@ services:
       DB_PASSWORD_PAYMENT_SVC: ${DB_PASSWORD_PAYMENT_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_RECOMMENDATION_SVC: ${DB_PASSWORD_RECOMMENDATION_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_ANALYTICS_SVC: ${DB_PASSWORD_ANALYTICS_SVC:?run scripts/gen-secrets.py first}
+      DB_PASSWORD_MAINTENANCE_SVC: ${DB_PASSWORD_MAINTENANCE_SVC:?run scripts/gen-secrets.py first}
       DB_PASSWORD_POSTGRES_EXPORTER: ${DB_PASSWORD_POSTGRES_EXPORTER:?run scripts/gen-secrets.py first}
     # 按 owner 的迁移目录（platform 在前，各服务只放自己 schema 的迁移，账本各自独立），执行器说明见
     #   platform/db/migrate/README.md。新增一个有数据的服务 = 在这里多挂一个 /migrations/<服务名>。
@@ -691,6 +692,29 @@ services:
         done
         echo "cluster did not reach state ok" >&2; exit 1
     restart: "no"
+
+  # 平台数据库维护进程（Go，platform/db/maintenance）：每分钟 CALL ops.run_retention（按 ops.*_registry 补分区、归档、清理）
+  #   :8087 /metrics /readyz。专用角色 maintenance_svc 只有执行该过程的权限。
+  maintenance:
+    logging: *default-logging
+    build:
+      context: ../../platform/db/maintenance
+      additional_contexts: { platform: ../../platform/go }
+    image: simple/maintenance:dev
+    restart: unless-stopped
+    environment:
+      <<: [*go-env, *otel-env]
+      DATABASE_URL: postgres://maintenance_svc:${DB_PASSWORD_MAINTENANCE_SVC:?run scripts/gen-secrets.py first}@postgres:5432/simple?application_name=maintenance&pool_max_conns=2
+    ports: ["127.0.0.1:8087:8080"]
+    depends_on:
+      otel-collector: { condition: service_started, required: false }   # 见文件头“启动顺序”
+      migrate: { condition: service_completed_successfully }
+    stop_grace_period: 25s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # Kafka 消费者（Go，franz-go 消费组 analytics）：:8086 /metrics /readyz
   analytics:

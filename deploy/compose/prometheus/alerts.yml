@@ -113,7 +113,7 @@ groups:
         annotations:
           summary: "死信队列 {{ $labels.queue }} 有 {{ $value }} 条消息"
           runbook: docs/runbooks/alerts.md#deadletterqueuenotempty
-      # 保留策略任务（order 服务每分钟 CALL ops.run_retention，见 platform/db/migrations/0026.3_retention.sql、services/order/retention.go）
+      # 保留策略任务（平台维护进程每分钟 CALL ops.run_retention，见 platform/db/migrations/0027_maintenance_registry.sql、platform/db/maintenance）
       #   停了 → inbox / payment outbox / ops.jobs 只增不减，归档分区不再补建（第 4 个月起落进 DEFAULT 分区）
       - alert: RetentionJobStale
         expr: time() - max(ops_retention_last_success_timestamp_seconds) > 900

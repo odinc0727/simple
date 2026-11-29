@@ -25,6 +25,8 @@ scrape_configs:
         labels: { service: inventory }
       - targets: ["analytics:8080"]
         labels: { service: analytics }
+      - targets: ["maintenance:8080"]
+        labels: { service: maintenance }
 
   # Python 服务：prometheus_client
   - job_name: python-services

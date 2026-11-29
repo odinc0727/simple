@@ -48,3 +48,5 @@ spec:
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_ANALYTICS_SVC } }
             - name: DB_PASSWORD_POSTGRES_EXPORTER
               valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_POSTGRES_EXPORTER } }
+            - name: DB_PASSWORD_MAINTENANCE_SVC
+              valueFrom: { secretKeyRef: { name: simple-secrets, key: DB_PASSWORD_MAINTENANCE_SVC } }

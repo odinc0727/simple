@@ -25,7 +25,7 @@ images=(
   simple/postgres:19-postgis3.7-pgvector0.8.7 simple/migrate:dev
   simple/promotion:dev simple/pricing:dev simple/risk:dev simple/recommendation:dev
   simple/inventory:dev simple/order:dev simple/notification:dev simple/payment-adapter:dev
-  simple/analytics:dev simple/bff:dev simple/web:dev
+  simple/analytics:dev simple/bff:dev simple/web:dev simple/maintenance:dev
 )
 
 echo "==> 1/9 构建镜像（基础镜像 → 各服务镜像 → 迁移镜像；均有缓存，重复执行很快）"
