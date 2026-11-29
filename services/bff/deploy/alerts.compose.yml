@@ -1,0 +1,38 @@
+# =============================================================================
+# bff 服务自有的告警规则（compose 版；表达式用各服务 Prometheus 抓取目标上的 service 标签）
+#   另一环境的同名规则：services/bff/deploy/alerts.k8s.yml（告警名集合必须一致，scripts/ci/check-alerts.sh 校验）
+#   加载：compose.yaml 把本文件挂到 Prometheus 的 /etc/prometheus/services/ 目录（prometheus.yml 的 rule_files 通配）
+#   单测：alerts.compose.test.yml（promtool test rules）；平台通用告警（存活、gRPC 错误率、outbox、数据层）在
+#     deploy/compose/prometheus/alerts.yml
+#   规则语法：https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+# =============================================================================
+groups:
+  - name: bff
+    rules:
+      - alert: GraphQLErrorRate
+        # envelop 插件计数：https://the-guild.dev/graphql/envelop/plugins/use-prometheus
+        expr: |
+          sum by (service) (rate(graphql_envelop_error_result[5m]))
+            / sum by (service) (rate(graphql_envelop_request[5m])) > 0.05
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "BFF GraphQL 错误率 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#graphqlerrorrate
+      - alert: GraphQLLatencyHigh
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(graphql_yoga_http_duration_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "BFF GraphQL HTTP p95 = {{ $value | humanizeDuration }}（> 1s）"
+          runbook: docs/runbooks/alerts.md#graphqllatencyhigh
+      - alert: BffInventoryDegraded
+        # 商品可售量查询 inventory GetAvailability 失败而按 0 返回（services/bff/src/availability.ts）：
+        #   页面显示“缺货”但不报错，用户感知是“全部售罄”，只能靠这条告警发现
+        expr: sum by (service) (rate(bff_degraded_total{reason="inventory_unavailable"}[2m])) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }} 可售量降级为 0（inventory 不可用）{{ printf `%.1f` $value }} 次/秒"
+          runbook: docs/runbooks/alerts.md#bffinventorydegraded

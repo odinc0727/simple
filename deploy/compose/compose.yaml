@@ -814,6 +814,9 @@ services:
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      # 服务自有的告警规则（services/<name>/deploy/alerts.compose.yml），prometheus.yml 的 rule_files 用通配加载
+      - ../../services/bff/deploy/alerts.compose.yml:/etc/prometheus/services/bff.yml:ro
+      - ../../services/order/deploy/alerts.compose.yml:/etc/prometheus/services/order.yml:ro
       # TSDB 持久化：down / up 后历史指标仍在（down -v 才清空）
       - promdata:/prometheus
     ports: ["127.0.0.1:9090:9090"]

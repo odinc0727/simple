@@ -1,0 +1,41 @@
+# bff 告警单测（K8S 版规则）：promtool test rules，scripts/ci/check-alerts.sh 运行
+#   https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
+rule_files: [alerts.k8s.yml]
+evaluation_interval: 15s
+tests:
+  # 可售量降级持续 2 分钟才告警；恢复（计数不再增长）后消失
+  - interval: 30s
+    input_series:
+      - series: 'bff_degraded_total{namespace="simple",app="bff",reason="inventory_unavailable"}'
+        values: '0 0 6 12 18 24 30 36 42 42 42 42 42 42 42'
+      - series: 'bff_degraded_total{namespace="simple",app="bff",reason="recommendation_unavailable"}'
+        values: '0+10x14'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: BffInventoryDegraded
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: BffInventoryDegraded
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, app: bff }
+            exp_annotations:
+              summary: "bff 可售量降级为 0（inventory 不可用）0.2 次/秒"
+              runbook: docs/runbooks/alerts.md#bffinventorydegraded
+      - eval_time: 7m
+        alertname: BffInventoryDegraded
+        exp_alerts: []
+  # GraphQL 错误率 10% 持续 2 分钟
+  - interval: 30s
+    input_series:
+      - series: 'graphql_envelop_request{namespace="simple",app="bff"}'
+        values: '0+100x20'
+      - series: 'graphql_envelop_error_result{namespace="simple",app="bff"}'
+        values: '0+10x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: GraphQLErrorRate
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, app: bff }
+            exp_annotations:
+              summary: "BFF GraphQL 错误率 10%"
+              runbook: docs/runbooks/alerts.md#graphqlerrorrate

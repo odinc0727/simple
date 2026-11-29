@@ -1,0 +1,36 @@
+# order 告警单测（K8S 版规则）：promtool test rules，scripts/ci/check-alerts.sh 运行
+#   https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/
+rule_files: [alerts.k8s.yml]
+evaluation_interval: 15s
+tests:
+  # 下单 10 次/秒，其中 2 次/秒降级（20% > 10%）持续 1 分钟
+  - interval: 15s
+    input_series:
+      - series: 'order_place_total{namespace="simple",app="order",result="ok"}'
+        values: '0+150x20'
+      - series: 'order_degraded_total{namespace="simple",app="order",reason="pricing"}'
+        values: '0+30x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: OrderDegradationHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple }
+            exp_annotations:
+              summary: "下单降级比例 20%"
+              runbook: docs/runbooks/alerts.md#orderdegradationhigh
+  # Kafka 旁路积压超过 120s 持续 1 分钟；未超过阈值不告警
+  - interval: 30s
+    input_series:
+      - series: 'outbox_kafka_oldest_pending_age_seconds{namespace="simple",app="order"}'
+        values: '0 60 130 160 190 220 250'
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: OutboxKafkaBacklog
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: OutboxKafkaBacklog
+        exp_alerts:
+          - exp_labels: { severity: warning, namespace: simple, app: order }
+            exp_annotations:
+              summary: "order outbox → Kafka 旁路积压 3m 40s"
+              runbook: docs/runbooks/alerts.md#outboxkafkabacklog

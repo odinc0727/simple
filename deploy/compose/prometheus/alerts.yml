@@ -8,6 +8,10 @@
 #   （scripts/ci/check-alerts.sh 校验）；表达式标签不同 —— compose 用静态抓取目标上的 service 标签，K8S 用 Pod 标签 app。
 #   K8S 独有分组：kafka-broker / gateway / istio / kubernetes（compose 没有 APISIX、Istio、kube-state-metrics）。
 # 演示环境 for 时长较短（1–5 分钟）便于演练；生产按 SLO 加长。
+#
+# 只放平台通用告警（存活、gRPC / bRPC 错误率、outbox、消息与数据层、可观测性）。服务自有的告警（只和某个服务的
+#   业务指标相关，例如 BFF 的 GraphQL 错误率、order 的下单降级比例）在 services/<name>/deploy/alerts.compose.yml，
+#   由该服务维护并附带单测（alerts.compose.test.yml）；check-alerts.sh 把两部分合起来做同步与锚点校验。
 # =============================================================================
 groups:
   # ---------------------------------------------------------------------------
@@ -54,32 +58,6 @@ groups:
         annotations:
           summary: "{{ $labels.service }} bRPC 错误率 {{ $value | humanizePercentage }}"
           runbook: docs/runbooks/alerts.md#brpcservererrorrate
-      - alert: GraphQLErrorRate
-        # envelop 插件计数：https://the-guild.dev/graphql/envelop/plugins/use-prometheus
-        expr: |
-          sum by (service) (rate(graphql_envelop_error_result[5m]))
-            / sum by (service) (rate(graphql_envelop_request[5m])) > 0.05
-        for: 2m
-        labels: { severity: warning }
-        annotations:
-          summary: "BFF GraphQL 错误率 {{ $value | humanizePercentage }}"
-          runbook: docs/runbooks/alerts.md#graphqlerrorrate
-      - alert: GraphQLLatencyHigh
-        expr: |
-          histogram_quantile(0.95, sum by (service, le) (rate(graphql_yoga_http_duration_bucket[5m]))) > 1
-        for: 5m
-        labels: { severity: warning }
-        annotations:
-          summary: "BFF GraphQL HTTP p95 = {{ $value | humanizeDuration }}（> 1s）"
-          runbook: docs/runbooks/alerts.md#graphqllatencyhigh
-      - alert: OrderDegradationHigh
-        # 下单时风控 / 定价等依赖失败而走降级路径的比例
-        expr: sum(rate(order_degraded_total[1m])) / clamp_min(sum(rate(order_place_total[1m])), 1) > 0.1
-        for: 1m
-        labels: { severity: warning }
-        annotations:
-          summary: "下单降级比例 {{ $value | humanizePercentage }}"
-          runbook: docs/runbooks/alerts.md#orderdegradationhigh
 
   # ---------------------------------------------------------------------------
   # 消息链路：outbox、RabbitMQ 队列与死信
@@ -94,13 +72,6 @@ groups:
         annotations:
           summary: "{{ $labels.service }} outbox 最老待发布消息已等待 {{ $value | humanizeDuration }}（RabbitMQ 不可用？）"
           runbook: docs/runbooks/alerts.md#outboxbacklog
-      - alert: OutboxKafkaBacklog
-        expr: max by (service) (outbox_kafka_oldest_pending_age_seconds) > 120
-        for: 1m
-        labels: { severity: warning }
-        annotations:
-          summary: "{{ $labels.service }} outbox → Kafka 旁路积压 {{ $value | humanizeDuration }}"
-          runbook: docs/runbooks/alerts.md#outboxkafkabacklog
       - alert: OutboxDeadMessages
         expr: max by (service) (outbox_messages{status="dead"}) > 0
         labels: { severity: critical }

@@ -1,0 +1,26 @@
+# =============================================================================
+# order 服务自有的告警规则（K8S 版；表达式用 Pod 标签 app / namespace）
+#   另一环境的同名规则：services/order/deploy/alerts.compose.yml（告警名集合必须一致，scripts/ci/check-alerts.sh 校验）
+#   加载：deploy/k8s/monitoring/kustomization.yaml 把本文件放进 ConfigMap prometheus-alerts（/etc/alerts.d/*.yml）
+#   单测：alerts.k8s.test.yml（promtool test rules）；平台通用告警（存活、gRPC 错误率、outbox、数据层）在
+#     deploy/k8s/monitoring/alerts.yml
+#   规则语法：https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/
+# =============================================================================
+groups:
+  - name: order
+    rules:
+      - alert: OrderDegradationHigh
+        # 下单时风控 / 定价等依赖失败而走降级路径的比例
+        expr: sum by (namespace) (rate(order_degraded_total[1m])) / clamp_min(sum by (namespace) (rate(order_place_total[1m])), 1) > 0.1
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "下单降级比例 {{ $value | humanizePercentage }}"
+          runbook: docs/runbooks/alerts.md#orderdegradationhigh
+      - alert: OutboxKafkaBacklog
+        expr: max by (namespace, app) (outbox_kafka_oldest_pending_age_seconds) > 120
+        for: 1m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.app }} outbox → Kafka 旁路积压 {{ $value | humanizeDuration }}"
+          runbook: docs/runbooks/alerts.md#outboxkafkabacklog

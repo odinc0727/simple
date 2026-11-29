@@ -48,6 +48,13 @@ BFF 日志（Loki `{service_name="bff"}`）含 trace_id，可跳转 Tempo 查看
 ### GraphQLLatencyHigh
 GraphQL HTTP p95 > 1s。看 `graphql_envelop_phase_execute_bucket` 是否是执行阶段慢，再查对应 resolver 的下游（order / recommendation）。
 
+### BffInventoryDegraded
+BFF 调 inventory `GetAvailability` 失败（超时 300ms / 不可用），商品可售量按 0 返回（[availability.ts](../../services/bff/src/availability.ts)）。
+页面不报错，但所有商品显示缺货；下单不受影响（order 仍以 inventory 的预占为准，不会超卖）。规则在
+[services/bff/deploy/alerts.compose.yml](../../services/bff/deploy/alerts.compose.yml)。
+先看 inventory 是否 ServiceDown / `GrpcServerLatencyHigh`，再看 BFF 日志里的 `inventory degraded` 原因（`Deadline exceeded` = 慢，
+`UNAVAILABLE` / `ECONNREFUSED` = 不可达）。inventory 恢复后 BFF 的 gRPC 通道自动重连，计数停止增长、告警在 2 分钟后消失。
+
 ### OrderDegradationHigh
 下单走降级路径（风控 / 定价依赖失败）的比例 > 10%。检查 risk、pricing、promotion 是否 ServiceDown 或熔断（IstioCircuitBreakerOverflow）。
 

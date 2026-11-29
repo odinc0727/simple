@@ -14,7 +14,12 @@ resources:
   - alert-sink.yaml
 configMapGenerator:
   - name: prometheus-alerts
-    files: [alerts.yml]
+    # alerts.yml 是平台通用告警；<svc>.yml 是服务自有告警（services/<name>/deploy/alerts.k8s.yml），
+    #   都挂到 /etc/alerts.d，Helm values 的 rule_files 通配 /etc/alerts.d/*.yml 一并加载
+    files:
+      - alerts.yml
+      - bff.yml=../../../services/bff/deploy/alerts.k8s.yml
+      - order.yml=../../../services/order/deploy/alerts.k8s.yml
     options:
       # 名称固定：Helm values 中按名字引用；内容变化由 configmap-reload 触发 /-/reload，不需要滚动 Pod
       disableNameSuffixHash: true
