@@ -30,4 +30,7 @@ if [[ -z "${OTEL_SDK_DISABLED:-}" ]]; then
 fi
 echo "OTEL_SDK_DISABLED=$OTEL_SDK_DISABLED"
 # ${arr[@]+"${arr[@]}"}：兼容 macOS 自带 bash 3.2（set -u 下展开空数组会报 unbound variable）
+# compose 里的镜像 FROM 这些本地基础镜像（不在任何镜像仓库），先构建（已构建过时缓存命中，几秒完成）
+"$ROOT/platform/db/build-images.sh"
+"$ROOT/platform/cpp/build-images.sh"
 exec docker compose -f "$ROOT/deploy/compose/compose.yaml" ${global[@]+"${global[@]}"} up -d --build --wait ${rest[@]+"${rest[@]}"}

@@ -31,9 +31,8 @@ on_exit() {
 }
 trap on_exit EXIT
 
-step "build bRPC base images (C++ services FROM these)"
-platform/cpp/build-images.sh
-
+# compose 文件里的 ${VAR:?} 在 .env 缺失时让任何 compose 命令（包括 down）直接失败；干净的 checkout 先生成（幂等）
+python3 scripts/gen-secrets.py
 if $fresh; then
   step "fresh: compose down -v"
   "${C[@]}" down -v --remove-orphans
