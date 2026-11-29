@@ -26,20 +26,40 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # 冷缓存时 C++ 服务的编译检查要先从源码构建 bRPC / OpenTelemetry C++ 基础镜像（约 20–30 分钟）
+    timeout-minutes: 90
+    env:
+      KUSTOMIZE_VERSION: "5.8.3"
+      KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61   # linux_amd64 包
+      # buf breaking 的比较基线：PR 用目标分支提交，push 用推送前的提交（新分支时为全 0，contracts/ci.sh 会跳过）
+      BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - uses: actions/checkout@v7      # https://github.com/actions/checkout
-      - name: Install kustomize          # 用于渲染全部 K8S 入口；https://kubectl.docs.kubernetes.io/installation/kustomize/binaries/
+        with:
+          fetch-depth: 0               # buf breaking 需要读取基线提交
+      # kustomize 用于渲染全部 K8S 入口。ubuntu-24.04 runner 的 /usr/local/bin 里已有一个（版本随镜像变化），
+      # 官方 install_kustomize.sh 遇到已存在的文件会拒绝覆盖（"exists. Remove it first."）。
+      # 因此直接下载固定版本的 release 包、校验 sha256（取自同一 release 的 checksums.txt），
+      # 装到 $RUNNER_TEMP/bin 并放到 PATH 最前面，最后核对版本号。
+      # https://kubectl.docs.kubernetes.io/installation/kustomize/binaries/
+      # https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/workflow-commands-for-github-actions#adding-a-system-path
+      - name: Install kustomize ${{ env.KUSTOMIZE_VERSION }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh | bash -s -- 5.8.3 /usr/local/bin
-          kustomize version
+          bin="$RUNNER_TEMP/bin"; mkdir -p "$bin"
+          tgz="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$tgz" "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/$tgz"
+          echo "$KUSTOMIZE_SHA256  $RUNNER_TEMP/$tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tgz" -C "$bin" kustomize
+          echo "$bin" >> "$GITHUB_PATH"
+          "$bin/kustomize" version | grep -qx "v${KUSTOMIZE_VERSION}" || { "$bin/kustomize" version; exit 1; }
       - run: scripts/ci/lint.sh
       - name: Alert rules (promtool check/test, amtool, compose ↔ K8S sync, runbook anchors)
         run: scripts/ci/check-alerts.sh
 
   unit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 同上：C++ 组件测试需要先构建基础镜像
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - run: scripts/ci/unit.sh
